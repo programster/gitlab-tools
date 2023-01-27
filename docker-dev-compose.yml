@@ -13,6 +13,7 @@ services:
         ports:
             - '80:80'
         volumes:
+            - ./exports:/exports # A volume for all the project exports to go if you export projects from Gitlab
             - ./app:/var/www/my-site
         environment:
             - ENVIRONMENT=${ENVIRONMENT}

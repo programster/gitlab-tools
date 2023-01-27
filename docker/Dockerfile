@@ -21,6 +21,9 @@ RUN a2enmod rewrite
 EXPOSE 80
 EXPOSE 443
 
+# Have a volume for all the exports to go in.
+VOLUME /exports
+
 # Manually set the apache environment variables in order to get apache to work immediately.
 ENV APACHE_RUN_USER www-data
 ENV APACHE_RUN_GROUP www-data
