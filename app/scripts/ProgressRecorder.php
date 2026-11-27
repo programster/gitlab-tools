@@ -1,76 +1,65 @@
 <?php
 
-/* 
- * This script will loop through the projects in gitlab and record their progress to the log table.
+/*
+ * Records each project's progress in the progress_log table, for its burndown chart: the time estimated and spent on
+ * its issues, and how many are open and closed. Run it regularly, e.g. from a cron job.
  */
 
+use Programster\GitlabSdk\Enums\IssueState;
+use Programster\GitlabSdk\Models\Project;
 
 require_once(__DIR__ . '/../bootstrap.php');
 
-function main()
+
+function createProgressLog(Project $project) : ProgressLog
 {
-    $projects = Project::loadAll();
-    $insertRows = array();
-    
-    foreach ($projects as $project)
+    $secondsRemaining = 0;
+    $secondsWorked = 0;
+    $numIssuesOpen = 0;
+    $numIssuesClosed = 0;
+
+    foreach (SiteSpecific::getGitlabClient()->fetchProjectIssues($project->getId()) as $issue)
     {
-        /* @var $project Project */
-        $issues = $project->loadIssues();
-        $secondsRemaining = 0;
-        $secondsWorked = 0;
-        $issuesOpen = 0;
-        $issuesClosed = 0;
-        
-        foreach ($issues as $issue)
+        $timeStats = $issue->getTimeStats();
+
+        if ($issue->getState() === IssueState::OPENED)
         {
-            $timeStats = $issue->getTimeStats();
-            
-            /* @var $issue Issue */
-            if ($issue->getState() !== "closed")
-            {
-                $issuesOpen++;
-                $secondsWorked += $timeStats->getTotalTimeSpent();
-                
-                if ($timeStats->getTotalTimeSpent() < $timeStats->getTimeEstimate())
-                {
-                    $issueSecondsRemaining = $timeStats->getTimeEstimate() - $timeStats->getTotalTimeSpent();
-                    $secondsRemaining += $issueSecondsRemaining;
-                }
-            }
-            else
-            {
-                $issuesClosed++;
-                
-                if (!empty($timeStats->getTotalTimeSpent()))
-                {
-                    $secondsWorked += $timeStats->getTotalTimeSpent();
-                }
-                else
-                {
-                    // developer didnt say how much time was spent, so use the estimate.
-                    $secondsWorked += $timeStats->getTimeEstimate();
-                }
-            }
+            $numIssuesOpen++;
+            $secondsWorked += $timeStats->getTotalTimeSpent();
+            $secondsRemaining += max($timeStats->getTimeEstimate() - $timeStats->getTotalTimeSpent(), 0);
         }
-        
-        $insertRows[] = array(
-            'project_id' => $project->getId(),
-            'seconds_remaining' => $secondsRemaining,
-            'seconds_worked' => $secondsWorked,
-            'open_issues' => $issuesOpen,
-            'closed_issues' => $issuesClosed,
-            'when' => time(),
-        );
+        else
+        {
+            $numIssuesClosed++;
+
+            # When nobody recorded the time spent on a closed issue, assume it took as long as estimated.
+            $secondsWorked += ($timeStats->getTotalTimeSpent() > 0)
+                ? $timeStats->getTotalTimeSpent()
+                : $timeStats->getTimeEstimate();
+        }
     }
-    
-    $db = SiteSpecific::getDb();
-    $query = iRAP\CoreLibs\MysqliLib::generateBatchInsertQuery($insertRows, "progress_log", $db);
-    $result = $db->query($query);
-    
-    if ($result === FALSE)
+
+    return new ProgressLog(
+        $project->getId(),
+        $secondsRemaining,
+        $secondsWorked,
+        $numIssuesOpen,
+        $numIssuesClosed,
+        time()
+    );
+}
+
+
+function main() : void
+{
+    $logs = [];
+
+    foreach (SiteSpecific::getGitlabClient()->fetchProjects() as $project)
     {
-        throw new Exception("Failed to insert progress logs.");
+        $logs[] = createProgressLog($project);
     }
+
+    ProgressLogTable::getInstance()->insertLogs(...$logs);
 }
 
 

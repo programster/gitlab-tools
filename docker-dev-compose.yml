@@ -1,5 +1,3 @@
-version: '3'
-
 services:
     app:
         build:
@@ -17,26 +15,25 @@ services:
             - ./app:/var/www/my-site
         environment:
             - ENVIRONMENT=${ENVIRONMENT}
-            - GITLAB_URL=${GITLAB_URL}
-            - GITLAB_ACCESS_TOKEN=${GITLAB_ACCESS_TOKEN}
-            - MYSQL_HOST=${MYSQL_HOST}
-            - MYSQL_DATABASE=${MYSQL_DATABASE}
-            - MYSQL_USER=${MYSQL_USER}
-            - MYSQL_PASSWORD=${MYSQL_USER}
+            - POSTGRES_HOST=${POSTGRES_HOST}
+            - POSTGRES_DB=${POSTGRES_DB}
+            - POSTGRES_USER=${POSTGRES_USER}
+            - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
 
     database:
-        image: mariadb
+        image: postgres:19
         container_name: db
         restart: always
         volumes:
-            - gitlab-tools:/var/lib/mysql
+            # From PostgreSQL 18, the image keeps its data in a folder for its major version within this one, so a
+            # later major version can be upgraded to in place.
+            - gitlab-tools-postgres:/var/lib/postgresql
         environment:
-            - MYSQL_RANDOM_ROOT_PASSWORD=1
-            - MYSQL_DATABASE=${MYSQL_DATABASE}
-            - MYSQL_USER=${MYSQL_USER}
-            - MYSQL_PASSWORD=${MYSQL_USER}
-      
+            - POSTGRES_DB=${POSTGRES_DB}
+            - POSTGRES_USER=${POSTGRES_USER}
+            - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+
 
 volumes:
-    gitlab-tools:
+    gitlab-tools-postgres:
         driver: local

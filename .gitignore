@@ -1,3 +1,7 @@
 .env
 vendor
 .idea
+node_modules
+
+# Project exports, which GitLab uploads here: whole copies of the projects, never to be committed.
+/exports/

@@ -1,48 +1,45 @@
 <?php
 
-/* 
- * Creates the progress_log table which will keep track of how much work has been done
- * over time.
+/*
+ * Creates the progress_log table, which keeps track of how much work has been done on each project over time, for its
+ * burndown chart.
  */
 
-class CreateProgressLogTable implements iRAP\Migrations\MigrationInterface
+use PgSql\Connection;
+
+class CreateProgressLogTable implements Programster\PgsqlMigrations\MigrationInterface
 {
-    public function up(\mysqli $mysqliConn) 
+    public function up(Connection $connectionResource) : void
     {
-        $query = 
-            "CREATE TABLE `progress_log` (
-                `id` int unsigned NOT NULL AUTO_INCREMENT,
-                `project_id` int unsigned NOT NULL,
-                `seconds_remaining` int unsigned NOT NULL,
-                `seconds_worked` int unsigned NOT NULL,
-                `open_issues` int unsigned NOT NULL,
-                `closed_issues` int unsigned NOT NULL,
-                `when` int unsigned,
-                PRIMARY KEY (`id`),
-                INDEX (`project_id`)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8;";
-                
-        $result = $mysqliConn->query($query);
-        
-        if ($result === FALSE)
+        $queries = [
+            'CREATE TABLE "progress_log" (
+                "id" uuid PRIMARY KEY,
+                "project_id" integer NOT NULL,
+                "seconds_remaining" bigint NOT NULL,
+                "seconds_worked" bigint NOT NULL,
+                "open_issues" integer NOT NULL,
+                "closed_issues" integer NOT NULL,
+                "recorded_at" bigint NOT NULL
+            )',
+            'CREATE INDEX "progress_log_project_id_recorded_at" ON "progress_log" ("project_id", "recorded_at")',
+        ];
+
+        foreach ($queries as $query)
         {
-            print $mysqliConn->error . PHP_EOL;
-            die("Failed to create the progress_log table");
-        }
-    }
-    
-    
-    public function down(\mysqli $mysqliConn) 
-    {
-        $query = "DROP TABLE `progress_log`";
-        $result = $mysqliConn->query($query);
-        
-        if ($result === FALSE)
-        {
-            print $mysqliConn->error . PHP_EOL;
-            die("Failed to drop the progress_log table");
+            if (pg_query($connectionResource, $query) === false)
+            {
+                $error = pg_last_error($connectionResource);
+                throw new RuntimeException("Failed to create the progress_log table: " . $error);
+            }
         }
     }
 
+
+    public function down(Connection $connectionResource) : void
+    {
+        if (pg_query($connectionResource, 'DROP TABLE "progress_log"') === false)
+        {
+            throw new RuntimeException("Failed to drop the progress_log table: " . pg_last_error($connectionResource));
+        }
+    }
 }
-

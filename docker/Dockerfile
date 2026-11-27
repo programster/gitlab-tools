@@ -1,78 +1,88 @@
-# Due to layout of this project, the dockerfile will be moved up two directories and run during
-# the build. Thus when performing any ADD commands, remember that this is "where you are"
-
-FROM ubuntu:22.04
-
-# Don't prompt for timezone etc.
-env DEBIAN_FRONTEND=noninteractive
-
-RUN apt-get update && apt-get dist-upgrade -y
+# Built from the repository's root, which is the build's context, so every COPY is relative to it, e.g.:
+#   docker build --file docker/Dockerfile .
+# docker/Dockerfile.dockerignore keeps secrets, exports and anything built on the host out of the image.
 
 
-# Install the relevant packages
-RUN apt-get install -y vim apache2 php8.1-cli php8.1-mysql curl php8.1-curl php8.1
+# Compile the front end's TypeScript into ES modules.
+FROM node:24-slim AS frontend
+WORKDIR /build
+COPY app/package.json app/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY app/tsconfig.json ./
+COPY app/ts ./ts
+RUN npm run build
 
-# Enable the php mod we just installed
-RUN a2enmod php8.1
-RUN a2enmod rewrite
 
+FROM ubuntu:26.04
 
-# expose port 80 and 443 (ssl) for the web requests
+# Don't prompt for the timezone etc.
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get dist-upgrade --yes \
+    && apt-get install --yes --no-install-recommends \
+        apache2 \
+        ca-certificates \
+        composer \
+        cron \
+        libapache2-mod-php8.5 \
+        php8.5-cli \
+        php8.5-curl \
+        php8.5-mbstring \
+        php8.5-pgsql \
+        unzip \
+    && rm --recursive --force /var/lib/apt/lists/*
+
+RUN a2enmod php8.5 rewrite headers
+
 EXPOSE 80
-EXPOSE 443
 
 # Have a volume for all the exports to go in.
 VOLUME /exports
 
-# Manually set the apache environment variables in order to get apache to work immediately.
-ENV APACHE_RUN_USER www-data
-ENV APACHE_RUN_GROUP www-data
-ENV APACHE_LOG_DIR /var/log/apache2
-
-# It appears that the new apache requires these env vars as well
-ENV APACHE_LOCK_DIR /var/lock/apache2
-ENV APACHE_PID_FILE /var/run/apache2/apache2.pid
+# Set Apache's environment variables, so it works straight away.
+ENV APACHE_RUN_USER=www-data
+ENV APACHE_RUN_GROUP=www-data
+ENV APACHE_LOG_DIR=/var/log/apache2
+ENV APACHE_LOCK_DIR=/var/lock/apache2
+ENV APACHE_PID_FILE=/var/run/apache2/apache2.pid
 
 
-###### Update the php INI settings #########
+###### Update the PHP and Apache settings #########
 
-# Set display errors to true. We will disable them based on environment in PHP.
-RUN sed -i 's;display_errors = .*;display_errors = On;' /etc/php/8.1/apache2/php.ini
-RUN sed -i 's;display_errors = .*;display_errors = On;' /etc/php/8.1/cli/php.ini
+# Never show errors to visitors, as they can reveal paths and settings. index.php turns them on when ENVIRONMENT is
+# "dev". They're still logged to Apache's error log.
+RUN sed --in-place 's;^display_errors = .*;display_errors = Off;' /etc/php/8.5/apache2/php.ini \
+    && sed --in-place 's;^display_startup_errors = .*;display_startup_errors = Off;' /etc/php/8.5/apache2/php.ini \
+    && sed --in-place 's;^expose_php = .*;expose_php = Off;' /etc/php/8.5/apache2/php.ini
 
-# Uncomment any of these if you need them.
+# Exporting every project, or listing every registry image of a large project, can take a while.
+RUN sed --in-place 's;^max_execution_time = .*;max_execution_time = 600;' /etc/php/8.5/apache2/php.ini
 
-# Increase php's max allowed memory size
-#RUN sed -i 's;memory_limit = .*;memory_limit = -1;' /etc/php5/apache2/php.ini
-#RUN sed -i 's;memory_limit = .*;memory_limit = -1;' /etc/php5/cli/php.ini
-
-# Set the max execution time
-#RUN sed -i 's;max_execution_time = .*;max_execution_time = -1;' /etc/php5/apache2/php.ini
-#RUN sed -i 's;max_execution_time = .*;max_execution_time = -1;' /etc/php5/cli/php.ini
-
-# This is also needed for execution time
-#RUN sed -i 's;max_input_time = .*;max_input_time = -1;' /etc/php5/apache2/php.ini
+# Don't tell visitors which versions of Apache and Ubuntu are running.
+RUN sed --in-place 's;^ServerTokens .*;ServerTokens Prod;' /etc/apache2/conf-available/security.conf \
+    && sed --in-place 's;^ServerSignature .*;ServerSignature Off;' /etc/apache2/conf-available/security.conf
 
 
-# Install the cron service to tie up the container's foreground process
-RUN apt-get install cron -y
+# Add the startup script to the container, which runs when the container starts.
+COPY docker/startup.sh /root/startup.sh
+COPY docker/create-env-file.php /root/create-env-file.php
 
-# Add the startup script to the container. This will run when container starts.
-ADD docker/startup.sh /root/startup.sh
-ADD docker/create-env-file.php /root/create-env-file.php
+# Update our Apache sites available with the config we created.
+COPY docker/apache-config.conf /etc/apache2/sites-enabled/000-default.conf
 
-# Update our apache sites available with the config we created
-ADD docker/apache-config.conf /etc/apache2/sites-enabled/000-default.conf
-
-# Use the crontab file.
-# The crontab file was already added when we added "project"
-ADD docker/crons.conf /root/crons.conf
+COPY docker/crons.conf /root/crons.conf
 RUN crontab /root/crons.conf
 
-# Add our websites files to the default apache directory (/var/www)
-# This should be as late as possible in the dockerfile to speed up rebuilds
-ADD app /var/www/my-site
+# Install the PHP packages before adding the site, so a change to the site doesn't install them again.
+ENV COMPOSER_ALLOW_SUPERUSER=1
+COPY app/composer.json app/composer.lock /var/www/my-site/
+RUN composer install --working-dir=/var/www/my-site --no-dev --no-autoloader --no-interaction --no-progress
 
-# Execute the containers startup script which will start many processes/services
-# The startup file was already added when we added "project"
+# Add the site's files, and the front end compiled above. They stay owned by root, so the web server can't change them.
+COPY app /var/www/my-site
+COPY --from=frontend /build/public_html/js /var/www/my-site/public_html/js
+RUN composer dump-autoload --working-dir=/var/www/my-site --no-dev --optimize --no-interaction
+
+# Execute the container's startup script, which starts the services.
 CMD ["/bin/bash", "/root/startup.sh"]

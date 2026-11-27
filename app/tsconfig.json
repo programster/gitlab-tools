@@ -1,0 +1,16 @@
+{
+    "compileOnSave": false,
+    "compilerOptions": {
+        "target": "es2020",
+        "module": "es2020",
+        "lib": ["es2020", "dom", "dom.iterable"],
+        "rootDir": "ts",
+        "outDir": "public_html/js",
+        "strict": true,
+        "sourceMap": true,
+        "removeComments": false
+    },
+    "include": [
+        "ts/**/*.ts"
+    ]
+}

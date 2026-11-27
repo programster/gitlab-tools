@@ -1,0 +1,10 @@
+# Docker reads this for docker/Dockerfile, from the repository's root, which is the build's context. It keeps secrets,
+# exports and anything built on the host out of the image, which builds its own dependencies.
+.git
+.idea
+.env
+exports
+app/.env
+app/vendor
+app/node_modules
+app/public_html/js

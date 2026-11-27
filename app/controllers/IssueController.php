@@ -1,36 +1,44 @@
 <?php
 
-/* 
- * 
+/*
+ * The page of every issue, across all of the projects.
  */
 
-class IssueController extends AbstractController
+use Programster\GitlabSdk\Exceptions\ExceptionGitlab;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Slim\App;
+
+final class IssueController extends AbstractSlimController
 {
-    private function index()
+    public static function registerWebRoutes(App $app) : void
     {
-        $issues = Issue::loadAll();
-        //die(print_r($issues, true));
-        $navbar = new ViewDefaultNavbar($this->m_request);
-        $jumbotron = new ViewJumbotron("Issues", "View your project issues. There's nothing I can do about your personal ones.");
-        
-        $myHtml = new ViewTemplate(
-            $tabTitle = "Home", 
-            $jumbotron, 
-            $navbar, 
-            new ViewIssuesTable(...$issues),
-            new ViewFooter()
-        );
-        
-        $newResponse = $this->m_response->getBody()->write($myHtml);
-        return $newResponse;
+        $handleIssuesPage = function (
+            ServerRequestInterface $request,
+            ResponseInterface $response
+        ) : ResponseInterface {
+            $controller = new IssueController($request, $response, []);
+            return $controller->handleIssuesPage();
+        };
+
+        $app->get('/issues', $handleIssuesPage);
     }
-    
-    public static function registerRoutes($app) 
+
+
+    public static function registerApiRoutes(App $app) : void
     {
-        $app->get('/issues', function  (\Slim\Http\Request $request, \Slim\Http\Response $response, $args) {
-            $issueController = new IssueController($request, $response, $args);
-            return $issueController->index();
-        });
+    }
+
+
+    /**
+     * @throws ExceptionGitlab - if GitLab can't be asked for the issues or projects.
+     */
+    private function handleIssuesPage() : ResponseInterface
+    {
+        $gitlab = SiteSpecific::getGitlabClient();
+        $issues = $gitlab->fetchIssues();
+        $projects = ProjectMap::createFromCollection($gitlab->fetchProjects());
+        $page = new ViewTemplateHtmlShell(new ViewIssuesPage($issues, $projects), "Issues", "/issues");
+        return SlimLib::createHtmlResponse($this->m_response, $page);
     }
 }
-

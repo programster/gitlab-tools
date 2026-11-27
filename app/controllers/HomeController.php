@@ -1,37 +1,34 @@
 <?php
 
-/* 
- * To change this license header, choose License Headers in Project Properties.
- * To change this template file, choose Tools | Templates
- * and open the template in the editor.
+/*
+ * The home page.
  */
 
-class HomeController extends AbstractController
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Slim\App;
+
+final class HomeController extends AbstractSlimController
 {
-    private function index()
+    public static function registerWebRoutes(App $app) : void
     {
-        $navbar = new ViewDefaultNavbar($this->m_request);
-        
-        $jumbotron = new ViewJumbotron("Gitlab Tools", "Welcome to Gitlab tools!");
-        
-        $myHtml = new ViewTemplate(
-            $tabTitle = "Home", 
-            $jumbotron, 
-            $navbar, 
-            "",
-            new ViewFooter()
-        );
-        
-        $newResponse = $this->m_response->getBody()->write($myHtml);
-        return $newResponse;
+        $handleHomePage = function (ServerRequestInterface $request, ResponseInterface $response) : ResponseInterface {
+            $controller = new HomeController($request, $response, []);
+            return $controller->handleHomePage();
+        };
+
+        $app->get('/', $handleHomePage);
     }
-    
-    public static function registerRoutes($app) 
+
+
+    public static function registerApiRoutes(App $app) : void
     {
-        $app->get('/', function  (\Slim\Http\Request $request, \Slim\Http\Response $response, $args) {
-            $homeController = new HomeController($request, $response, $args);
-            return $homeController->index();
-        });
+    }
+
+
+    private function handleHomePage() : ResponseInterface
+    {
+        $page = new ViewTemplateHtmlShell(new ViewHomePage(), "Home", "/");
+        return SlimLib::createHtmlResponse($this->m_response, $page);
     }
 }
-

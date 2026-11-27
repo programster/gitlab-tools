@@ -2,49 +2,55 @@
 
 require_once(__DIR__ . '/../bootstrap.php');
 
-$slimSettings = array('determineRouteBeforeAppMiddleware' => true);
-
-if (ENVIRONMENT === 'dev')
+if (ENVIRONMENT === "dev")
 {
-    $slimSettings['displayErrorDetails'] = true;
+    ini_set('display_errors', '1');
+    ini_set('display_startup_errors', '1');
+    error_reporting(E_ALL);
 }
 
-$slimConfig = array('settings' => $slimSettings);
-$app = new Slim\App($slimConfig);
+$app = Slim\Factory\AppFactory::create();
 
+# Added before the error middleware, so it runs after it: the error middleware is the outermost.
+$app->add(new RequireSettingsMiddleware($app->getResponseFactory()));
 
+$displayErrorDetails = (ENVIRONMENT === "dev");
+$errorMiddleware = $app->addErrorMiddleware(
+    $displayErrorDetails,
+    logErrors: true,
+    logErrorDetails: true,
+    logger: SiteSpecific::getLogger()
+);
 
-// Define trailing slash middleware
-$trailingSlashMiddleware = function (Slim\Http\Request $request, Slim\Http\Response $response, callable $next) {
-    $uri = $request->getUri();
-    $path = $uri->getPath();
+$slimErrorHandler = $errorMiddleware->getDefaultErrorHandler();
 
-    if ($path != '/' && substr($path, -1) == '/') 
-    {
-        // redirect paths with a trailing slash
-        // to their non-trailing counterpart
-        $uri = $uri->withPath(substr($path, 0, -1));
+if (!($slimErrorHandler instanceof Slim\Interfaces\ErrorHandlerInterface))
+{
+    throw new LogicException("Slim's default error handler should be an ErrorHandlerInterface.");
+}
 
-        if ($request->getMethod() == 'GET') 
-        {
-            return $response->withRedirect((string)$uri, 307);
-        }
-        else
-        {
-            return $next($request->withUri($uri), $response);
-        }
-    }
+$errorHandler = new SiteErrorHandler($slimErrorHandler, $app->getResponseFactory());
+$errorMiddleware->setDefaultErrorHandler($errorHandler);
 
-    return $next($request, $response);
-};
+HomeController::registerWebRoutes($app);
+HomeController::registerApiRoutes($app);
 
-// Apply the middleware to every request.
-//$app->add($trailingSlashMiddleware);
+IssueController::registerWebRoutes($app);
+IssueController::registerApiRoutes($app);
 
-HomeController::registerRoutes($app);
-IssueController::registerRoutes($app);
-ProjectController::registerRoutes($app);
+ProjectController::registerWebRoutes($app);
+ProjectController::registerApiRoutes($app);
+
+PipelineController::registerWebRoutes($app);
+PipelineController::registerApiRoutes($app);
+
+RegistryController::registerWebRoutes($app);
+RegistryController::registerApiRoutes($app);
+
+SettingsController::registerWebRoutes($app);
+SettingsController::registerApiRoutes($app);
+
+LogController::registerWebRoutes($app);
+LogController::registerApiRoutes($app);
 
 $app->run();
-
-

@@ -1,0 +1,14 @@
+{
+    "name": "gitlab-tools",
+    "private": true,
+    "description": "The front end of Gitlab Tools, compiled from TypeScript to ES modules.",
+    "scripts": {
+        "clean": "rm -rf public_html/js",
+        "build": "npm run clean && tsc --project tsconfig.json --sourceMap false",
+        "build-dev": "npm run clean && tsc --project tsconfig.json",
+        "watch": "tsc --project tsconfig.json --watch"
+    },
+    "devDependencies": {
+        "typescript": "^7.0.2"
+    }
+}

@@ -1,73 +1,51 @@
 <?php
 
-/* 
- * To change this license header, choose License Headers in Project Properties.
- * To change this template file, choose Tools | Templates
- * and open the template in the editor.
+/*
+ * A record of a project's progress at one moment, which scripts/ProgressRecorder.php saves, and the burndown chart
+ * is drawn from. ProgressLogTable loads and saves them.
  */
 
-class ProgressLog
+final readonly class ProgressLog
 {
-    private $id;
-    private $project_id;
-    private $seconds_remaining;
-    private $seconds_worked;
-    private $open_issues;
-    private $closed_issues;
-    private $when;
-    
-    
-    private function __construct()
-    {
-        
-    }
-    
-    
-    /**
-     * Load all the progress logs for a project. Useful for generating reports/burndown.
-     * @param Project $project
-     * @return array
-     * @throws Exception
-     */
-    public static function loadForProject(Project $project) : array
-    {
-        $logs = array();
-        $db = SiteSpecific::getDb();
-        $query = "SELECT * FROM `progress_log` where `project_id`={$project->getId()} ORDER BY `when` ASC";
-        $result = $db->query($query);
-        
-        if ($result === FALSE)
-        {
-            throw new Exception("Failed to grab progress logs for project");
-        }
-        
-        /* @var $result mysqli_result */
-        
-        if ($result->num_rows > 0)
-        {
-            while (($object = $result->fetch_object(__CLASS__)) != null)
-            {
-                $logs[] = $object;
-            }
+    private int $m_projectId;
+    private int $m_secondsRemaining;
+    private int $m_secondsWorked;
+    private int $m_numIssuesOpen;
+    private int $m_numIssuesClosed;
+    private int $m_recordedAt;
 
-            if (count($logs) == 0)
-            {
-                die($query);
-            }
-        }
-        else 
-        {
-            $logs = array();
-        }
-        
-        return $logs;
+
+    /**
+     * @param int $projectId - the ID of the GitLab project.
+     * @param int $secondsRemaining - the estimated time left on its open issues, in seconds.
+     * @param int $secondsWorked - the time spent on its issues, in seconds.
+     * @param int $numIssuesOpen - how many issues were open.
+     * @param int $numIssuesClosed - how many issues were closed.
+     * @param int $recordedAt - when it was recorded, as a UTC Unix timestamp.
+     */
+    public function __construct(
+        int $projectId,
+        int $secondsRemaining,
+        int $secondsWorked,
+        int $numIssuesOpen,
+        int $numIssuesClosed,
+        int $recordedAt
+    )
+    {
+        $this->m_projectId = $projectId;
+        $this->m_secondsRemaining = $secondsRemaining;
+        $this->m_secondsWorked = $secondsWorked;
+        $this->m_numIssuesOpen = $numIssuesOpen;
+        $this->m_numIssuesClosed = $numIssuesClosed;
+        $this->m_recordedAt = $recordedAt;
     }
-    
-    
+
+
     # Accessors
-    public function getWhen() : int { return $this->when; }
-    public function getSecondsRemaining() : int { return $this->seconds_remaining; }
-    public function getSecondsWorked() : int { return $this->seconds_worked; }
-    public function getNumberOfIssuesOpen() : int { return $this->open_issues; }
-    public function getNumberOfIssuesClosed() : int { return $this->closed_issues; }
+    public function getProjectId() : int { return $this->m_projectId; }
+    public function getSecondsRemaining() : int { return $this->m_secondsRemaining; }
+    public function getSecondsWorked() : int { return $this->m_secondsWorked; }
+    public function getNumIssuesOpen() : int { return $this->m_numIssuesOpen; }
+    public function getNumIssuesClosed() : int { return $this->m_numIssuesClosed; }
+    public function getRecordedAt() : int { return $this->m_recordedAt; }
 }

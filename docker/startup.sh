@@ -1,27 +1,55 @@
 # Please do not manually call this file!
 # This script is run by the docker container when it is "run"
 
-# Ensure apache is not running as about to perform migrations.
-service apache2 stop
+set -o errexit -o nounset -o pipefail
 
+ENV_FILE=/var/www/my-site/.env
 
-# ensure the database is fully started up first.
-# in future we need to remove this and have migrations gracefully
-# handle if db not up yet.
-sleep 3
+# Ensure apache is not running, as about to perform migrations.
+service apache2 stop || true
 
-# Create the .env file on startup.
-/usr/bin/php /root/create-env-file.php /var/www/my-site/.env
+# Create the .env file on startup, readable only by root and the web server, as it holds the database password.
+/usr/bin/php /root/create-env-file.php "$ENV_FILE"
+chown root:www-data "$ENV_FILE"
+chmod 640 "$ENV_FILE"
 
-# Run migrations on startup before the webserver has started
-/usr/bin/php /var/www/my-site/scripts/migrate.php
+# The log file the site falls back to when it can't log to the database, which the web server and cron jobs
+# (running as root) both write to.
+LOG_DIRECTORY=/var/log/gitlab-tools
+mkdir --parents "$LOG_DIRECTORY"
+touch "$LOG_DIRECTORY/app-logs.json"
+chown --recursive www-data:www-data "$LOG_DIRECTORY"
+chmod 750 "$LOG_DIRECTORY"
+chmod 640 "$LOG_DIRECTORY/app-logs.json"
 
+# Run migrations before the webserver has started, retrying while the database is still starting up.
+MAX_ATTEMPTS=30
+
+for ATTEMPT in $(seq 1 "$MAX_ATTEMPTS")
+do
+    if /usr/bin/php /var/www/my-site/scripts/migrate.php
+    then
+        break
+    fi
+
+    if [ "$ATTEMPT" -eq "$MAX_ATTEMPTS" ]
+    then
+        echo "The database still couldn't be migrated after ${MAX_ATTEMPTS} attempts." >&2
+        exit 1
+    fi
+
+    echo "Couldn't migrate the database yet, so trying again in 2 seconds..." >&2
+    sleep 2
+done
+
+# Only the web server can write to the exports folder, as it saves the exports GitLab uploads, but everyone can read
+# them, e.g. to copy them from the host.
+chown www-data:www-data /exports
+chmod 755 /exports
 
 # Start the webserver now everything is in place.
 service apache2 start
 
-
-# Start the cron service in the foreground
-# We dont run apache in the FG, so that we can restart apache without container
-# exiting.
+# Start the cron service in the foreground.
+# We don't run apache in the foreground, so that we can restart apache without the container exiting.
 cron -f

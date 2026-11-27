@@ -1,3 +1,7 @@
 RewriteEngine On
+
+# Browsers ask for /favicon.ico whatever the page says, so send them the site's icon, rather than a 404.
+RewriteRule ^favicon\.ico$ favicon.svg [L]
+
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteRule ^ index.php [QSA,L]
