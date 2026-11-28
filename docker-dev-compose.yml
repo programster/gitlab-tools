@@ -20,6 +20,7 @@ services:
             - POSTGRES_DB=${POSTGRES_DB}
             - POSTGRES_USER=${POSTGRES_USER}
             - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+            - ADMIN_PASSWORD=${ADMIN_PASSWORD}
 
     database:
         image: postgres:19

@@ -12,6 +12,7 @@ enum SiteSection : string
     case ISSUES = "/issues";
     case PIPELINES = "/pipelines";
     case REGISTRY = "/registry";
+    case EXPORTS = "/exports";
     case LOGS = "/logs";
     case SETTINGS = "/settings";
 
@@ -55,6 +56,7 @@ enum SiteSection : string
             self::ISSUES => "Issues",
             self::PIPELINES => "Pipelines",
             self::REGISTRY => "Registry images",
+            self::EXPORTS => "Exports",
             self::LOGS => "Logs",
             self::SETTINGS => "Settings",
         };
@@ -68,10 +70,11 @@ enum SiteSection : string
     {
         return match ($this) {
             self::HOME => "An overview of the site.",
-            self::PROJECTS => "Every project, each with a burndown chart, its open issues, and a button to export it.",
+            self::PROJECTS => "Every project, to export several at once, or open one for its issues and burndown.",
             self::ISSUES => "Every issue, across all of the projects.",
             self::PIPELINES => "Pipelines in progress and finished recently, to cancel, retry and run their jobs.",
             self::REGISTRY => "Every image in the container registries, to find and delete old ones.",
+            self::EXPORTS => "The project exports GitLab has uploaded, to download or delete.",
             self::LOGS => "What the site has logged, such as errors, deletions and actions.",
             self::SETTINGS => "How the site connects to GitLab.",
         };
@@ -89,6 +92,7 @@ enum SiteSection : string
             self::ISSUES => "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 8v5M12 16.5v.01",
             self::PIPELINES => "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM3 12h6M15 12h6",
             self::REGISTRY => "M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8",
+            self::EXPORTS => "M12 3v12M7 10l5 5 5-5M4 17v3h16v-3",
             self::LOGS => "M6 3h9l5 5v13H6zM14 3v6h6M9 13h7M9 17h7",
             self::SETTINGS => "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4",
         };

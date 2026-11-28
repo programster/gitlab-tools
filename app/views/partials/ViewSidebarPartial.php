@@ -1,7 +1,7 @@
 <?php
 
 /*
- * The site's sidebar: its name, and a link to each section, highlighting the one the page is in.
+ * The site's sidebar: its name, a link to each section, highlighting the one the page is in, and a button to sign out.
  */
 
 use Programster\AbstractView\AbstractView;
@@ -42,6 +42,9 @@ final class ViewSidebarPartial extends AbstractView
             </li>
         <?php } ?>
     </ul>
+    <form class="sidebar-sign-out" method="post" action="/sign-out">
+        <button type="submit" class="btn btn-sm">Sign out</button>
+    </form>
     <p class="sidebar-footer">Times are in UK time.</p>
 </nav>
 <?php

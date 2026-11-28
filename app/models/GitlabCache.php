@@ -192,6 +192,29 @@ final readonly class GitlabCache
 
 
     /**
+     * Find a cached project's path, e.g. "programster/gitlab-tools", to name its export after.
+     * @return string - its path, or an empty string if it isn't cached (e.g. it's newer than the last projects sync).
+     */
+    public function findProjectPath(int $projectId) : string
+    {
+        $query = 'SELECT "path_with_namespace" FROM "cached_project" WHERE "id" = $1';
+        $result = $this->m_db->query($query, [$projectId]);
+        $row = pg_fetch_assoc($result);
+        return is_array($row) ? (string) $row['path_with_namespace'] : "";
+    }
+
+
+    /**
+     * Load the cached projects with any of the IDs. Those that aren't cached are left out.
+     */
+    public function loadProjectsUsingIds(int ...$projectIds) : ProjectCollection
+    {
+        $query = 'SELECT * FROM "cached_project" WHERE "id" = ANY($1::bigint[]) ORDER BY "id"';
+        return $this->loadProjects($query, [self::createIntArrayLiteral(...$projectIds)]);
+    }
+
+
+    /**
      * Load the cached projects whose container registry isn't turned off, so may have images.
      */
     public function loadRegistryProjects() : ProjectCollection

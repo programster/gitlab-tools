@@ -13,7 +13,12 @@ const REQUIRED_ENV_VARS = [
     "POSTGRES_DB",
     "POSTGRES_USER",
     "POSTGRES_PASSWORD",
+    "ADMIN_PASSWORD",
 ];
+
+# The shortest the admin password may be, as anyone who can reach the site can try to guess it. Kept in step with
+# App\Auth\AdminPassword::MIN_LENGTH, which checks it again when the site uses it.
+const MIN_ADMIN_PASSWORD_LENGTH = 16;
 
 
 /**
@@ -58,6 +63,15 @@ function main(string $outputFilepath) : void
         {
             $missingNames[] = $name;
         }
+    }
+
+    $adminPassword = getenv("ADMIN_PASSWORD");
+
+    if ($adminPassword !== false && strlen($adminPassword) < MIN_ADMIN_PASSWORD_LENGTH)
+    {
+        $message = "ADMIN_PASSWORD must be at least " . MIN_ADMIN_PASSWORD_LENGTH . " characters long.";
+        fwrite(STDERR, $message . PHP_EOL);
+        exit(1);
     }
 
     if (count($missingNames) > 0)

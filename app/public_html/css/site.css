@@ -451,6 +451,64 @@ pre.code-block {
 }
 
 
+/* ===== Signing in (the sign-in page, and the sidebar's Sign out button) ===== */
+
+/* Hidden from view, but still there for the browser, e.g. a username field for a password manager. */
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.signed-out {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    padding: var(--space-4);
+}
+
+.sign-in {
+    width: min(24rem, 100%);
+}
+
+.sign-in .panel-body > * + * {
+    margin-top: var(--space-4);
+}
+
+.sign-in-brand {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.sign-in-brand img {
+    width: 28px;
+    height: 28px;
+}
+
+.sign-in-brand h1 {
+    margin: 0;
+    font-size: var(--text-xl);
+}
+
+.sign-in-button {
+    width: 100%;
+}
+
+.sidebar-sign-out {
+    margin-top: auto;
+    padding: var(--space-2) var(--space-3) 0;
+}
+
+.sidebar-sign-out + .sidebar-footer {
+    margin-top: var(--space-2);
+}
+
+
 /* ===== Buttons ===== */
 
 .btn {
@@ -502,6 +560,23 @@ pre.code-block {
 .btn-danger:hover {
     border-color: var(--danger-hover);
     background: var(--danger-hover);
+}
+
+/* A button that deletes something, but less loudly than .btn-danger, e.g. in each row of a table. */
+.btn-danger-outline {
+    border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+    color: var(--danger);
+}
+
+.btn-danger-outline:hover {
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+/* A row's buttons, side by side, e.g. Edit, Clone and Delete. */
+.row-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-1);
 }
 
 .btn-sm {
@@ -1031,6 +1106,78 @@ input[type="radio"] {
 }
 
 
+/* A dialog with room for a large form, e.g. a CI/CD variable's. */
+.dialog-large {
+    width: min(60rem, calc(100% - 2rem));
+    max-height: calc(100vh - 2rem);
+}
+
+
+/* ===== Forms in dialogs, e.g. a CI/CD variable's (VariableEditor.ts) ===== */
+
+.variable-form > * + * {
+    margin-top: var(--space-4);
+}
+
+fieldset.field {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: none;
+}
+
+/* Fields side by side, which wrap onto their own lines when there isn't room. */
+.form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+    gap: var(--space-4);
+}
+
+.form-grid .field + .field {
+    margin-top: 0;
+}
+
+.field > .segmented {
+    align-self: flex-start;
+}
+
+.choice-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.choice-list .check + .check {
+    margin-top: 0;
+}
+
+.check:has(input:disabled) {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.field-warning {
+    color: var(--danger);
+    font-size: var(--text-sm);
+    font-weight: 500;
+}
+
+/* A large text area for a value, which grows larger still for a file's contents. */
+.input.variable-value {
+    height: auto;
+    min-height: 10rem;
+    padding: var(--space-2) var(--space-3);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    line-height: 1.5;
+    resize: vertical;
+}
+
+.input.variable-value.is-file {
+    min-height: 24rem;
+}
+
+
 /* ===== A live indicator, e.g. "Live · updated 14:05:54" ===== */
 
 .live {
@@ -1472,6 +1619,17 @@ a.chip:hover {
     .is-busy .icon {
         animation: none;
     }
+}
+
+
+/* ===== The exports waiting to be asked for (ExportList.ts) ===== */
+
+.queued-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    padding-left: var(--space-5);
 }
 
 

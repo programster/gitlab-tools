@@ -18,6 +18,7 @@ use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use GuzzleHttp\Pool;
 use GuzzleHttp\RetryMiddleware;
+use Programster\GitlabSdk\Collections\CiVariableCollection;
 use Programster\GitlabSdk\Collections\IssueCollection;
 use Programster\GitlabSdk\Collections\JobCollection;
 use Programster\GitlabSdk\Collections\PipelineCollection;
@@ -35,6 +36,9 @@ use Programster\GitlabSdk\Exceptions\ExceptionUnexpectedResponse;
 use Programster\GitlabSdk\Internal\JobAction;
 use Programster\GitlabSdk\Internal\PipelineAction;
 use Programster\GitlabSdk\Models\AccessToken;
+use Programster\GitlabSdk\Models\CiVariable;
+use Programster\GitlabSdk\Models\CiVariableReference;
+use Programster\GitlabSdk\Models\CiVariableSettings;
 use Programster\GitlabSdk\Models\Issue;
 use Programster\GitlabSdk\Models\Job;
 use Programster\GitlabSdk\Models\JobReference;
@@ -437,6 +441,114 @@ final readonly class GitlabClient
 
 
     /**
+     * Fetch a project's CI/CD variables, with their values (other than hidden ones', which GitLab never gives).
+     * Reading them needs the token's user to be at least a Maintainer of the project.
+     *
+     * @throws ExceptionGitlab - if a request fails (e.g. with a 403 if the token's user isn't a Maintainer), or
+     * GitLab's response can't be read.
+     */
+    public function fetchProjectVariables(int $projectId) : CiVariableCollection
+    {
+        $createVariable = function (\stdClass $data) : CiVariable { return CiVariable::createFromApiObject($data); };
+        $objects = $this->fetchAllPages("/projects/{$projectId}/variables", []);
+        return new CiVariableCollection(...array_map($createVariable, $objects));
+    }
+
+
+    /**
+     * Fetch one of a project's CI/CD variables, by its key and environment scope.
+     * @throws ExceptionGitlab - if a request fails (e.g. with a 404 if there's no such variable).
+     */
+    public function fetchProjectVariable(int $projectId, CiVariableReference $variable) : CiVariable
+    {
+        $path = self::createVariablePath($projectId, $variable);
+        $data = $this->fetchObject($path, self::createVariableFilter($variable));
+        return CiVariable::createFromApiObject($data);
+    }
+
+
+    /**
+     * Create a CI/CD variable in a project. Its value is sent in the request's body, never its address.
+     *
+     * @param int $projectId - the project.
+     *
+     * @param CiVariableSettings $settings - the variable, which must have a value.
+     *
+     * @return CiVariable - the variable, as GitLab created it.
+     *
+     * @throws ExceptionInvalidArgument - if the settings have no value.
+     *
+     * @throws ExceptionGitlab - if GitLab refuses, e.g. with a 400 if a variable with that key and environment scope
+     * already exists, or a masked value can't be masked.
+     */
+    public function createProjectVariable(int $projectId, CiVariableSettings $settings) : CiVariable
+    {
+        $value = $settings->getValue();
+
+        if ($value === null)
+        {
+            throw new ExceptionInvalidArgument("A new variable needs a value.");
+        }
+
+        $formParams = [
+            ...self::createVariableFormParams($settings, $value),
+            'key' => $settings->getKey(),
+            'masked_and_hidden' => $settings->getVisibility()->isHidden() ? 'true' : 'false',
+        ];
+
+        return $this->sendFormForVariable('POST', "/projects/{$projectId}/variables", [], $formParams);
+    }
+
+
+    /**
+     * Update one of a project's CI/CD variables. Its key can't be changed (GitLab identifies it by its key), but its
+     * environment scope can. Whether it's hidden can't be changed either, so a hidden variable stays hidden.
+     *
+     * @param int $projectId - the project.
+     *
+     * @param CiVariableReference $variable - the variable, by its current key and environment scope.
+     *
+     * @param CiVariableSettings $settings - its new settings, with the same key. A null value keeps its value.
+     *
+     * @return CiVariable - the variable, as GitLab updated it.
+     *
+     * @throws ExceptionInvalidArgument - if the settings have a different key.
+     *
+     * @throws ExceptionGitlab - if GitLab refuses, e.g. with a 404 if there's no such variable.
+     */
+    public function updateProjectVariable(
+        int $projectId,
+        CiVariableReference $variable,
+        CiVariableSettings $settings
+    ) : CiVariable
+    {
+        if ($settings->getKey() !== $variable->getKey())
+        {
+            $message = "A variable's key can't be changed: create one with the new key, and delete the old one.";
+            throw new ExceptionInvalidArgument($message);
+        }
+
+        $path = self::createVariablePath($projectId, $variable);
+        $formParams = self::createVariableFormParams($settings, $settings->getValue());
+        return $this->sendFormForVariable('PUT', $path, self::createVariableFilter($variable), $formParams);
+    }
+
+
+    /**
+     * Delete one of a project's CI/CD variables.
+     * @throws ExceptionGitlabRequestFailed - if GitLab refuses, e.g. with a 404 if there's no such variable.
+     */
+    public function deleteProjectVariable(int $projectId, CiVariableReference $variable) : void
+    {
+        $path = self::createVariablePath($projectId, $variable);
+        $options = $this->createRequestOptions();
+        $options['query'] = self::createVariableFilter($variable);
+        $response = $this->sendRequest('DELETE', $path, $options);
+        self::assertSuccessful($response, 'DELETE', $path);
+    }
+
+
+    /**
      * Fetch a project's container registry repositories. A project has one for each image name it pushes, e.g. its
      * own image, and others such as "group/project/api".
      *
@@ -575,6 +687,68 @@ final readonly class GitlabClient
         }
 
         return $delay;
+    }
+
+
+    private static function createVariablePath(int $projectId, CiVariableReference $variable) : string
+    {
+        return "/projects/{$projectId}/variables/" . rawurlencode($variable->getKey());
+    }
+
+
+    /**
+     * The query that picks out a variable by its environment scope, as several can share a key.
+     * @return array<string, array<string, string>>
+     */
+    private static function createVariableFilter(CiVariableReference $variable) : array
+    {
+        return ['filter' => ['environment_scope' => $variable->getEnvironmentScope()]];
+    }
+
+
+    /**
+     * The form fields that set a variable's settings, other than its key (and whether it's hidden, which only creating
+     * a variable can set).
+     *
+     * @param CiVariableSettings $settings - the settings.
+     *
+     * @param string|null $value - its value, or null to leave its value as it is.
+     *
+     * @return array<string, string>
+     */
+    private static function createVariableFormParams(CiVariableSettings $settings, ?string $value) : array
+    {
+        $formParams = [
+            'variable_type' => $settings->getType()->value,
+            'environment_scope' => $settings->getEnvironmentScope(),
+            'protected' => $settings->isProtected() ? 'true' : 'false',
+            'masked' => $settings->getVisibility()->isMasked() ? 'true' : 'false',
+            'raw' => $settings->expandsReferences() ? 'false' : 'true',
+            'description' => $settings->getDescription(),
+        ];
+
+        if ($value !== null)
+        {
+            $formParams['value'] = $value;
+        }
+
+        return $formParams;
+    }
+
+
+    /**
+     * Send a variable's settings as a form, and read the variable GitLab responds with.
+     * @param array<string, array<string, string>> $query
+     * @param array<string, string> $formParams
+     * @throws ExceptionGitlab
+     */
+    private function sendFormForVariable(string $method, string $path, array $query, array $formParams) : CiVariable
+    {
+        $options = $this->createRequestOptions();
+        $options['query'] = $query;
+        $options['form_params'] = $formParams;
+        $response = $this->sendRequest($method, $path, $options);
+        return CiVariable::createFromApiObject(self::decodeObject($response, $method, $path));
     }
 
 
@@ -871,13 +1045,9 @@ final readonly class GitlabClient
 
     /**
      * Fetch a page of a list, and every page after it.
-     *
      * @param string $url - the page's full address.
-     *
      * @param string $path - the API path, for error messages.
-     *
      * @return \stdClass[] - every object on the pages.
-     *
      * @throws ExceptionGitlab
      */
     private function fetchPagesFrom(string $url, string $path) : array
@@ -951,7 +1121,7 @@ final readonly class GitlabClient
 
 
     /**
-     * @param array<string, string> $query
+     * @param array<string, string|array<string, string>> $query
      * @throws ExceptionGitlab
      */
     private function fetchObject(string $path, array $query) : \stdClass

@@ -21,6 +21,7 @@
     },
     "autoload": {
         "psr-4": {
+            "App\\": "src/",
             "Programster\\GitlabSdk\\": "gitlab-sdk/src/"
         }
     },

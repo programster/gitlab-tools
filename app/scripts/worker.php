@@ -1,8 +1,9 @@
 <?php
 
 /*
- * A worker, which keeps the cache up to date from GitLab: it runs the sync tasks in one of the task queues (a
- * WorkerQueue), asking for each sync in it when it's due (see SyncScheduler), until it's sent SIGTERM or SIGINT.
+ * A worker, which runs the tasks in one of the task queues (a WorkerQueue) until it's sent SIGTERM or SIGINT: the
+ * syncs that keep the cache up to date from GitLab, asking for each when it's due (see SyncScheduler), or the project
+ * exports selected on the Projects page (see ExportRequester).
  * The container runs one for each queue, with docker/run-worker.sh, which starts it again if it stops, e.g.:
  *
  *     php worker.php live
@@ -73,6 +74,11 @@ function runWorker(WorkerQueue $queue) : int
         }
     }
 
+    if ($queue === WorkerQueue::EXPORTS)
+    {
+        $handlers[] = new ExportProjectHandler($taskQueue);
+    }
+
     $worker = new Worker($taskQueue, [$queue->value], ...$handlers);
     $isTerminated = false;
     $exitCode = 0;
@@ -106,7 +112,7 @@ function runWorker(WorkerQueue $queue) : int
         {
             # The handlers record and log their own failures, so this is something unexpected.
             $logContext = ['queue' => $queue->value, 'exception' => $exception];
-            $logger->error("A sync task failed: {$exception->getMessage()}", $logContext);
+            $logger->error("A {$queue->value} task failed: {$exception->getMessage()}", $logContext);
         }
         catch (Throwable $exception)
         {

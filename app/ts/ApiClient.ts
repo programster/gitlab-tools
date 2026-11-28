@@ -190,9 +190,137 @@ export interface PipelinesData
 }
 
 
+/**
+ * The project an export is of: its name and page in GitLab, or just its ID if it isn't known (e.g. it was deleted).
+ */
+export interface ExportProjectData
+{
+    id : number,
+    name : string,
+    web_url : string | null
+}
+
+
+/**
+ * A project export saved here, as the server gives it.
+ */
+export interface ExportData
+{
+    file_name : string,
+    project : ExportProjectData,
+    saved_at : number,
+    size : number,
+    download_url : string
+}
+
+
+/**
+ * A project export waiting to be asked for, and when it will be, at the earliest.
+ */
+export interface QueuedExportData
+{
+    project : ExportProjectData,
+    available_at : number
+}
+
+
+/**
+ * The saved exports, newest first, and those waiting to be asked for, soonest first.
+ */
+export interface ExportsData
+{
+    checked_at : number,
+    exports : Array<ExportData>,
+    queued : Array<QueuedExportData>
+}
+
+
+/**
+ * The result of deleting one export. An export that had already been deleted counts as deleted.
+ */
+export interface ExportDeletionResult
+{
+    file_name : string,
+    deleted : boolean,
+    message : string
+}
+
+
+/**
+ * A CI/CD variable's type: an environment variable, or a file.
+ */
+export enum VariableType
+{
+    ENV_VAR = "env_var",
+    FILE = "file",
+}
+
+
+/**
+ * Whether a CI/CD variable's value is shown, masked in job logs, or masked and never shown again.
+ */
+export enum VariableVisibility
+{
+    VISIBLE = "visible",
+    MASKED = "masked",
+    MASKED_AND_HIDDEN = "masked_and_hidden",
+}
+
+
+/**
+ * Which CI/CD variable: one is identified by its key and environment scope together.
+ */
+export interface VariableReference
+{
+    key : string,
+    environment_scope : string
+}
+
+
+/**
+ * A CI/CD variable's settings, without its value, as the server lists them.
+ */
+export interface VariableData extends VariableReference
+{
+    type : VariableType,
+    visibility : VariableVisibility,
+    protected : boolean,
+    expand : boolean,
+    description : string
+}
+
+
+/**
+ * A CI/CD variable's settings and value. The value is null for a hidden variable, as GitLab never gives it, and in a
+ * change, null keeps the variable's value.
+ */
+export interface VariableWithValueData extends VariableData
+{
+    value : string | null
+}
+
+
 interface ActionResultResponse
 {
     message : string
+}
+
+
+interface VariablesResponse
+{
+    variables : Array<VariableData>
+}
+
+
+interface VariableResponse
+{
+    variable : VariableWithValueData
+}
+
+
+interface ExportDeletionResultsResponse
+{
+    results : Array<ExportDeletionResult>
 }
 
 
@@ -312,6 +440,111 @@ export class ApiClient
 
 
     /**
+     * Queue exports of several projects, which the server asks GitLab for one at a time.
+     * @param projectIds - the projects' IDs.
+     * @returns - a message saying how many were queued, and how long they'll take.
+     */
+    public static async requestExports(projectIds : Array<number>) : Promise<string>
+    {
+        let body = { project_ids: projectIds };
+        let responseData = <ActionResultResponse> await ApiClient.sendRequest("POST", "/api/projects/export", body);
+        return responseData.message;
+    }
+
+
+    /**
+     * Fetch the saved exports, and those waiting to be asked for.
+     */
+    public static async fetchExports() : Promise<ExportsData>
+    {
+        return <ExportsData> await ApiClient.sendRequest("GET", "/api/exports", null);
+    }
+
+
+    /**
+     * Delete exports, and get the result of each.
+     * @param fileNames - the exports' file names, at most 1,000.
+     */
+    public static async deleteExports(fileNames : Array<string>) : Promise<Array<ExportDeletionResult>>
+    {
+        let body = { file_names: fileNames };
+        let url = "/api/exports/delete";
+        let responseData = <ExportDeletionResultsResponse> await ApiClient.sendRequest("POST", url, body);
+        return responseData.results;
+    }
+
+
+    /**
+     * Fetch a project's CI/CD variables, without their values.
+     */
+    public static async fetchVariables(projectId : number) : Promise<Array<VariableData>>
+    {
+        let url = ApiClient.createVariablesUrl(projectId);
+        let responseData = <VariablesResponse> await ApiClient.sendRequest("GET", url, null);
+        return responseData.variables;
+    }
+
+
+    /**
+     * Fetch one CI/CD variable, with its value (null if it's hidden).
+     */
+    public static async readVariable(projectId : number, variable : VariableReference) : Promise<VariableWithValueData>
+    {
+        let url = ApiClient.createVariablesUrl(projectId) + "/read";
+        let body = { key: variable.key, environment_scope: variable.environment_scope };
+        let responseData = <VariableResponse> await ApiClient.sendRequest("POST", url, body);
+        return responseData.variable;
+    }
+
+
+    /**
+     * Add a CI/CD variable (e.g. a clone of another), which the server refuses if one with its key and environment
+     * already exists.
+     *
+     * @returns - a message saying what was added.
+     */
+    public static async createVariable(projectId : number, variable : VariableWithValueData) : Promise<string>
+    {
+        let url = ApiClient.createVariablesUrl(projectId);
+        let responseData = <ActionResultResponse> await ApiClient.sendRequest("POST", url, { variable: variable });
+        return responseData.message;
+    }
+
+
+    /**
+     * Change a CI/CD variable, including its key or environment.
+     * @param original - the variable, by the key and environment it has now.
+     * @param variable - its new settings. A null value keeps its value.
+     * @returns - a message saying what was saved.
+     */
+    public static async updateVariable(
+        projectId : number,
+        original : VariableReference,
+        variable : VariableWithValueData
+    ) : Promise<string>
+    {
+        let url = ApiClient.createVariablesUrl(projectId) + "/update";
+        let originalReference = { key: original.key, environment_scope: original.environment_scope };
+        let body = { original: originalReference, variable: variable };
+        let responseData = <ActionResultResponse> await ApiClient.sendRequest("POST", url, body);
+        return responseData.message;
+    }
+
+
+    /**
+     * Delete a CI/CD variable.
+     * @returns - a message saying what was deleted.
+     */
+    public static async deleteVariable(projectId : number, variable : VariableReference) : Promise<string>
+    {
+        let url = ApiClient.createVariablesUrl(projectId) + "/delete";
+        let body = { key: variable.key, environment_scope: variable.environment_scope };
+        let responseData = <ActionResultResponse> await ApiClient.sendRequest("POST", url, body);
+        return responseData.message;
+    }
+
+
+    /**
      * Test GitLab connection details, without saving them.
      */
     public static async testConnection(settings : SettingsData) : Promise<ConnectionTestResult>
@@ -333,6 +566,12 @@ export class ApiClient
      * Send a request, with its body encoded as JSON (or none), and return the decoded JSON response.
      * @throws ApiError - if the server responds with an error.
      */
+    private static createVariablesUrl(projectId : number) : string
+    {
+        return "/api/projects/" + encodeURIComponent(String(projectId)) + "/variables";
+    }
+
+
     private static async sendRequest(method : string, url : string, body : object | null) : Promise<unknown>
     {
         let requestInit : RequestInit = {
@@ -348,6 +587,13 @@ export class ApiClient
 
         let response = await fetch(url, requestInit);
         let responseText = await response.text();
+
+        // Only signing in responds with a 401: the session has ended, so sign in again, then come back to this page.
+        if (response.status === 401)
+        {
+            let returnTo = window.location.pathname + window.location.search;
+            window.location.assign("/sign-in?return=" + encodeURIComponent(returnTo));
+        }
 
         if (!response.ok)
         {

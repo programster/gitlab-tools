@@ -84,7 +84,8 @@ RUN composer install --working-dir=/var/www/my-site --no-dev --no-autoloader --n
 # Add the site's files, and the front end compiled above. They stay owned by root, so the web server can't change them.
 COPY app /var/www/my-site
 COPY --from=frontend /build/public_html/js /var/www/my-site/public_html/js
-RUN composer dump-autoload --working-dir=/var/www/my-site --no-dev --optimize --no-interaction
+# The code in the image can't change, so every class is found from a list made now, with no file checks.
+RUN composer dump-autoload --working-dir=/var/www/my-site --no-dev --classmap-authoritative --no-interaction
 
 # Execute the container's startup script, which starts the services.
 CMD ["/bin/bash", "/root/startup.sh"]

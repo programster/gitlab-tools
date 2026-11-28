@@ -15,8 +15,9 @@ use Psr\Http\Server\RequestHandlerInterface;
 
 final readonly class RequireSettingsMiddleware implements MiddlewareInterface
 {
-    # The paths that work before the site is set up. The logs can help with setting it up.
-    private const array ALLOWED_PATH_PREFIXES = ['/settings', '/api/settings', '/logs'];
+    # The paths that work before the site is set up: signing in (which comes first), the settings themselves, and the
+    # logs, which can help with setting it up.
+    private const array ALLOWED_PATH_PREFIXES = ['/sign-in', '/sign-out', '/settings', '/api/settings', '/logs'];
 
     private ResponseFactoryInterface $m_responseFactory;
 

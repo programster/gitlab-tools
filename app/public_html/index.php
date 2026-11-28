@@ -11,8 +11,10 @@ if (ENVIRONMENT === "dev")
 
 $app = Slim\Factory\AppFactory::create();
 
-# Added before the error middleware, so it runs after it: the error middleware is the outermost.
+# Slim runs the middleware added last first. So the error middleware is the outermost, then signing in is required
+# (before anything else, the Settings page included), and then the settings are.
 $app->add(new RequireSettingsMiddleware($app->getResponseFactory()));
+$app->add(new App\Auth\RequireSignInMiddleware($app->getResponseFactory()));
 
 $displayErrorDetails = (ENVIRONMENT === "dev");
 $errorMiddleware = $app->addErrorMiddleware(
@@ -32,6 +34,9 @@ if (!($slimErrorHandler instanceof Slim\Interfaces\ErrorHandlerInterface))
 $errorHandler = new SiteErrorHandler($slimErrorHandler, $app->getResponseFactory());
 $errorMiddleware->setDefaultErrorHandler($errorHandler);
 
+App\Controllers\SignInController::registerWebRoutes($app);
+App\Controllers\SignInController::registerApiRoutes($app);
+
 HomeController::registerWebRoutes($app);
 HomeController::registerApiRoutes($app);
 
@@ -46,6 +51,12 @@ PipelineController::registerApiRoutes($app);
 
 RegistryController::registerWebRoutes($app);
 RegistryController::registerApiRoutes($app);
+
+ExportController::registerWebRoutes($app);
+ExportController::registerApiRoutes($app);
+
+VariableController::registerWebRoutes($app);
+VariableController::registerApiRoutes($app);
 
 SettingsController::registerWebRoutes($app);
 SettingsController::registerApiRoutes($app);

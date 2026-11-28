@@ -8,6 +8,23 @@ ENV_FILE=/var/www/my-site/.env
 # Ensure apache is not running, as about to perform migrations.
 service apache2 stop || true
 
+# Set how opcache checks for changed files, by the environment. In production, the code in the image can't change, so
+# it never checks. In development, the code is mounted from the host, so it checks on every request.
+OPCACHE_INI_FILE=/etc/php/8.5/apache2/conf.d/zz-opcache-environment.ini
+
+case "${ENVIRONMENT:-}" in
+    production)
+        printf "opcache.enable=1\nopcache.validate_timestamps=0\n" > "$OPCACHE_INI_FILE"
+        ;;
+    dev)
+        printf "opcache.enable=1\nopcache.validate_timestamps=1\nopcache.revalidate_freq=0\n" > "$OPCACHE_INI_FILE"
+        ;;
+    *)
+        echo "ENVIRONMENT must be production or dev, so opcache can be set up for it." >&2
+        exit 1
+        ;;
+esac
+
 # Create the .env file on startup, readable only by root and the web server, as it holds the database password.
 /usr/bin/php /root/create-env-file.php "$ENV_FILE"
 chown root:www-data "$ENV_FILE"

@@ -23,4 +23,9 @@ enum ErrorCodeEnum : int
     case INVALID_LOG_FILTER = 13;
     case INVALID_PIPELINES_WINDOW = 14;
     case UNREACHABLE_PUBLIC_URL = 15;
+    case INVALID_EXPORT_FILES = 16;
+    case INVALID_PROJECT_IDS = 17;
+    case INVALID_VARIABLE = 18;
+    case VARIABLE_ALREADY_EXISTS = 19;
+    case SIGN_IN_REQUIRED = 20;
 }

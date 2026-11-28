@@ -22,6 +22,7 @@ $requiredVars = [
     "POSTGRES_DB",
     "POSTGRES_USER",
     "POSTGRES_PASSWORD",
+    "ADMIN_PASSWORD",
 ];
 
 foreach ($requiredVars as $requiredVar)

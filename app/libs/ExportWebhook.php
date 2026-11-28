@@ -3,23 +3,29 @@
 /*
  * The address GitLab uploads a project's export to, once it's ready. Anyone who can reach this site could otherwise
  * upload a file of any size as any project's export, so each address is signed with the settings' secret key, which
- * only this site knows, and an upload without the right signature is refused.
+ * only this site knows, and an upload without the right signature is refused. Each address also says when the export
+ * was asked for, which is signed too, and stops working a day later, so an address that leaked couldn't be used to
+ * fill the disk with uploads (each upload is kept, as a new dated file).
  */
+
+use Psr\Http\Message\StreamInterface;
 
 final class ExportWebhook
 {
-    # Where the exports are saved, as "<project ID>.tar.gz".
-    public const string EXPORTS_DIRECTORY = "/exports";
+    # How long after an export is asked for GitLab can upload it. GitLab usually takes minutes, even for a big project.
+    private const int UPLOAD_VALID_SECONDS = 86400;
+
+    # How far ahead of this server's clock an address's time may be, in case the clocks differ slightly.
+    private const int CLOCK_LEEWAY_SECONDS = 300;
 
 
     /**
-     * Describe where a project's export would be uploaded to, and whether GitLab could reach it, for the project's
-     * page.
+     * Describe where a project's export would be uploaded to, and whether GitLab could reach it, for the pages to say
+     * before an export is asked for.
      */
-    public static function describeDestination(SiteSettings $settings, int $projectId) : ExportDestination
+    public static function describeDestination(SiteSettings $settings) : ExportDestination
     {
-        $fileName = self::EXPORTS_DIRECTORY . "/{$projectId}.tar.gz";
-        return new ExportDestination($settings->getPublicUrl(), $fileName, self::canGitlabUpload($settings));
+        return new ExportDestination($settings->getPublicUrl(), self::canGitlabUpload($settings));
     }
 
 
@@ -53,81 +59,61 @@ final class ExportWebhook
 
 
     /**
-     * Create the address for GitLab to upload a project's export to.
+     * Create the address for GitLab to upload a project's export to, which works for a day from now.
      */
     public static function createUploadUrl(SiteSettings $settings, int $projectId) : string
     {
-        $signature = self::createSignature($settings, $projectId);
-        return $settings->getPublicUrl() . "/api/webhooks/project-export/{$projectId}?signature={$signature}";
+        $requestedAt = time();
+        $signature = self::createSignature($settings, $projectId, $requestedAt);
+
+        return
+            $settings->getPublicUrl() . "/api/webhooks/project-export/{$projectId}"
+            . "?requested_at={$requestedAt}&signature={$signature}";
     }
 
 
     /**
-     * Save an upload's body as the project's export, after checking its signature. It's written to a temporary file
-     * first, which then replaces any earlier export, so a failed upload never leaves half a file in its place.
-     *
+     * Check an upload's address, then save the upload as a new export of the project.
      * @param SiteSettings $settings - the site's settings, whose key the address was signed with.
-     *
      * @param int $projectId - the project the export is for, from the address.
-     *
+     * @param string $requestedAt - when the export was asked for, from the address.
      * @param string $signature - the signature from the address.
-     *
-     * @param \Psr\Http\Message\StreamInterface $body - the upload: the export's .tar.gz file.
-     *
-     * @return void
-     *
-     * @throws ExceptionForbiddenRequest - if the signature isn't right for the project.
-     *
+     * @param StreamInterface $body - the upload: the export's .tar.gz file.
+     * @return ExportFile - the saved export.
+     * @throws ExceptionForbiddenRequest - if the signature isn't right, or the address has expired.
      * @throws RuntimeException - if the file can't be written.
      */
     public static function saveExport(
         SiteSettings $settings,
         int $projectId,
+        string $requestedAt,
         string $signature,
-        Psr\Http\Message\StreamInterface $body
-    ) : void
+        StreamInterface $body
+    ) : ExportFile
     {
-        if (!hash_equals(self::createSignature($settings, $projectId), $signature))
+        $requestedAtTime = ctype_digit($requestedAt) ? (int) $requestedAt : 0;
+        $expectedSignature = self::createSignature($settings, $projectId, $requestedAtTime);
+
+        if (!hash_equals($expectedSignature, $signature))
         {
             throw new ExceptionForbiddenRequest("Invalid export signature.", ErrorCodeEnum::INVALID_EXPORT_SIGNATURE);
         }
 
-        $finalPath = self::EXPORTS_DIRECTORY . "/{$projectId}.tar.gz";
-        $temporaryPath = self::EXPORTS_DIRECTORY . "/.{$projectId}.tar.gz." . bin2hex(random_bytes(8)) . ".part";
-        $fileHandle = fopen($temporaryPath, 'xb');
+        $now = time();
 
-        if ($fileHandle === false)
+        $isExpired = (
+               $requestedAtTime < $now - self::UPLOAD_VALID_SECONDS
+            || $requestedAtTime > $now + self::CLOCK_LEEWAY_SECONDS
+        );
+
+        if ($isExpired)
         {
-            throw new RuntimeException("Couldn't create {$temporaryPath} to save project {$projectId}'s export.");
+            $message = "This export's upload address has expired: ask for the export again.";
+            throw new ExceptionForbiddenRequest($message, ErrorCodeEnum::INVALID_EXPORT_SIGNATURE);
         }
 
-        try
-        {
-            while (!$body->eof())
-            {
-                if (fwrite($fileHandle, $body->read(1024 * 1024)) === false)
-                {
-                    throw new RuntimeException("Couldn't write project {$projectId}'s export to {$temporaryPath}.");
-                }
-            }
-
-            fclose($fileHandle);
-
-            if (!rename($temporaryPath, $finalPath))
-            {
-                throw new RuntimeException("Couldn't move project {$projectId}'s export to {$finalPath}.");
-            }
-        }
-        catch (Throwable $exception)
-        {
-            if (is_resource($fileHandle))
-            {
-                fclose($fileHandle);
-            }
-
-            @unlink($temporaryPath);
-            throw $exception;
-        }
+        $projectPath = GitlabCache::create()->findProjectPath($projectId);
+        return ExportStore::create()->save($projectId, $projectPath, $body);
     }
 
 
@@ -150,8 +136,8 @@ final class ExportWebhook
     }
 
 
-    private static function createSignature(SiteSettings $settings, int $projectId) : string
+    private static function createSignature(SiteSettings $settings, int $projectId, int $requestedAt) : string
     {
-        return hash_hmac('sha256', "project-export:{$projectId}", $settings->getWebhookSecret());
+        return hash_hmac('sha256', "project-export:{$projectId}:{$requestedAt}", $settings->getWebhookSecret());
     }
 }

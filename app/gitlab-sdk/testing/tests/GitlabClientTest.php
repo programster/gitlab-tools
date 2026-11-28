@@ -10,6 +10,8 @@ use GuzzleHttp\Client;
 use Programster\GitlabSdk\Collections\ProjectCollection;
 use Programster\GitlabSdk\Enums\AccessLevel;
 use Programster\GitlabSdk\Enums\CiStatus;
+use Programster\GitlabSdk\Enums\CiVariableType;
+use Programster\GitlabSdk\Enums\CiVariableVisibility;
 use Programster\GitlabSdk\Enums\IssueState;
 use Programster\GitlabSdk\Enums\IssueStateFilter;
 use Programster\GitlabSdk\Enums\TransportSecurity;
@@ -17,6 +19,8 @@ use Programster\GitlabSdk\Exceptions\ExceptionGitlabRequestFailed;
 use Programster\GitlabSdk\Exceptions\ExceptionInvalidArgument;
 use Programster\GitlabSdk\Exceptions\ExceptionUnexpectedResponse;
 use Programster\GitlabSdk\GitlabClient;
+use Programster\GitlabSdk\Models\CiVariableReference;
+use Programster\GitlabSdk\Models\CiVariableSettings;
 use Programster\GitlabSdk\Models\JobReference;
 use Programster\GitlabSdk\Models\Project;
 use Programster\GitlabSdk\Models\PipelineReference;
@@ -561,4 +565,128 @@ $smoke->run("fetchJobsOfPipelines asks each pipeline for its jobs", function () 
     assert(count($jobs) === 2);
     assert($fake->getRequest(0)->getUri()->getPath() === "/api/v4/projects/1/pipelines/901/jobs");
     assert($fake->getRequest(1)->getUri()->getPath() === "/api/v4/projects/4/pipelines/77/jobs");
+});
+
+
+$createVariableData = function (string $key, string $scope, array $overrides = []) : array {
+    return [
+        'variable_type' => "env_var",
+        'key' => $key,
+        'value' => "value-of-{$key}",
+        'protected' => false,
+        'masked' => false,
+        'hidden' => false,
+        'raw' => false,
+        'environment_scope' => $scope,
+        'description' => null,
+        ...$overrides,
+    ];
+};
+
+$smoke->run("fetchProjectVariables reads each variable, and a hidden one's value as null", function () use (
+    $createVariableData
+) : void {
+    $fake = new FakeGitlab();
+
+    $fake->queueJson([
+        $createVariableData("DB_PASSWORD", "staging", ['masked' => true, 'description' => "The database's"]),
+        $createVariableData("KEY_FILE", "*", ['variable_type' => "file", 'protected' => true, 'raw' => true]),
+        $createVariableData("API_TOKEN", "production", ['masked' => true, 'hidden' => true, 'value' => null]),
+    ]);
+
+    $variables = $fake->getClient()->fetchProjectVariables(5);
+    assert(count($variables) === 3);
+    assert($variables[0]->getVisibility() === CiVariableVisibility::MASKED);
+    assert($variables[0]->getValue() === "value-of-DB_PASSWORD");
+    assert($variables[0]->getDescription() === "The database's");
+    assert($variables[1]->getType() === CiVariableType::FILE);
+    assert($variables[1]->isProtected() === true && $variables[1]->expandsReferences() === false);
+    assert($variables[1]->getDescription() === "");
+    assert($variables[2]->getVisibility() === CiVariableVisibility::MASKED_AND_HIDDEN);
+    assert($variables[2]->getValue() === null);
+    assert($fake->getRequest(0)->getUri()->getPath() === "/api/v4/projects/5/variables");
+});
+
+$smoke->run("createProjectVariable sends every setting in the body, and never the value in the URL", function () use (
+    $createVariableData
+) : void {
+    $fake = new FakeGitlab();
+    $fake->queueJson($createVariableData("DB_PASSWORD", "production"), 201);
+
+    $settings = new CiVariableSettings(
+        "DB_PASSWORD",
+        "s3cret-value",
+        CiVariableType::FILE,
+        "production",
+        true,
+        CiVariableVisibility::MASKED_AND_HIDDEN,
+        false,
+        "Production's"
+    );
+
+    $fake->getClient()->createProjectVariable(5, $settings);
+    $request = $fake->getRequest(0);
+    parse_str((string) $request->getBody(), $body);
+    assert($request->getMethod() === "POST");
+    assert($request->getUri()->getPath() === "/api/v4/projects/5/variables");
+    assert(!str_contains((string) $request->getUri(), "s3cret"));
+    assert($body['key'] === "DB_PASSWORD" && $body['value'] === "s3cret-value");
+    assert($body['variable_type'] === "file" && $body['environment_scope'] === "production");
+    assert($body['protected'] === "true" && $body['masked'] === "true" && $body['masked_and_hidden'] === "true");
+    assert($body['raw'] === "true" && $body['description'] === "Production's");
+});
+
+$smoke->run("updateProjectVariable picks the variable by its scope, and can keep its value", function () use (
+    $createVariableData
+) : void {
+    $fake = new FakeGitlab();
+    $fake->queueJson($createVariableData("DB_PASSWORD", "production"));
+    $original = new CiVariableReference("DB_PASSWORD", "staging");
+    $visible = CiVariableVisibility::VISIBLE;
+    $envVar = CiVariableType::ENV_VAR;
+    $settings = new CiVariableSettings("DB_PASSWORD", null, $envVar, "production", false, $visible, true, "");
+    $fake->getClient()->updateProjectVariable(5, $original, $settings);
+    $request = $fake->getRequest(0);
+    parse_str((string) $request->getBody(), $body);
+    parse_str($request->getUri()->getQuery(), $query);
+    assert($request->getMethod() === "PUT");
+    assert($request->getUri()->getPath() === "/api/v4/projects/5/variables/DB_PASSWORD");
+    assert($query['filter']['environment_scope'] === "staging");
+    assert($body['environment_scope'] === "production");
+    assert(!array_key_exists('value', $body) && !array_key_exists('masked_and_hidden', $body));
+
+    $renamed = new CiVariableSettings("DB_PASS", null, $envVar, "production", false, $visible, true, "");
+    $rename = function () use ($fake, $original, $renamed) : void {
+        $fake->getClient()->updateProjectVariable(5, $original, $renamed);
+    };
+
+    SmokeTest::assertThrows(ExceptionInvalidArgument::class, $rename);
+});
+
+$smoke->run("deleteProjectVariable deletes only the variable with that scope", function () : void {
+    $fake = new FakeGitlab();
+    $fake->queueRaw(204, "");
+    $fake->getClient()->deleteProjectVariable(5, new CiVariableReference("DB_PASSWORD", "staging"));
+    parse_str($fake->getRequest(0)->getUri()->getQuery(), $query);
+    assert($fake->getRequest(0)->getMethod() === "DELETE");
+    assert($query['filter']['environment_scope'] === "staging");
+});
+
+$smoke->run("variable settings refuse a bad key or scope, and creating one needs a value", function () : void {
+    $visible = CiVariableVisibility::VISIBLE;
+    $envVar = CiVariableType::ENV_VAR;
+    $createWithSpace = function () use ($visible, $envVar) : void {
+        new CiVariableSettings("DB PASSWORD", "x", $envVar, "*", false, $visible, true, "");
+    };
+    $createWithoutScope = function () use ($visible, $envVar) : void {
+        new CiVariableSettings("DB_PASSWORD", "x", $envVar, " ", false, $visible, true, "");
+    };
+    $createWithoutValue = function () use ($visible, $envVar) : void {
+        $settings = new CiVariableSettings("DB_PASSWORD", null, $envVar, "*", false, $visible, true, "");
+        (new FakeGitlab())->getClient()->createProjectVariable(5, $settings);
+    };
+
+    SmokeTest::assertThrows(ExceptionInvalidArgument::class, $createWithSpace);
+    SmokeTest::assertThrows(ExceptionInvalidArgument::class, $createWithoutScope);
+    SmokeTest::assertThrows(ExceptionInvalidArgument::class, $createWithoutValue);
 });

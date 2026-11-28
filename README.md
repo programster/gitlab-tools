@@ -10,6 +10,8 @@ Gitlab Tools
 - [Pipelines](#pipelines)
 - [Deleting old registry images](#deleting-old-registry-images)
 - [Exporting projects](#exporting-projects)
+- [CI/CD variables](#cicd-variables)
+- [Signing in](#signing-in)
 - [Logs](#logs)
 - [Development](#development)
 - [Upgrading from the MySQL version](#upgrading-from-the-mysql-version)
@@ -32,19 +34,20 @@ A small web app for looking after a GitLab instance:
 The code that talks to GitLab's API is kept apart, in [`app/gitlab-sdk`](app/gitlab-sdk/README.md), so it can become a
 package of its own.
 
-**The site has no sign-in**, so anyone who can reach it can delete registry images and change its settings. Only run it
-somewhere only trusted people can reach, e.g. behind a VPN, or a reverse proxy that asks for a login.
+Everything on the site needs signing in with the admin password, `ADMIN_PASSWORD` in `.env` (see
+[Signing in](#signing-in)), as it can see and change your GitLab projects, pipelines, registry images, exports and
+CI/CD variables.
 
 ## Requirements
 - Docker, with Docker Compose.
 - A GitLab instance, and an access token for it with the `api` scope (see [Setting it up](#setting-it-up)).
 
 ## Running it
-1. Copy `.env.tmpl` to `.env`, and fill it in. It only holds the environment and the database's details: everything
-   else is set up on the site's Settings page.
+1. Copy `.env.tmpl` to `.env`, and fill it in. It only holds the environment, the database's details and the admin
+   password: everything else is set up on the site's Settings page.
 2. Run `docker compose up --detach --build`.
-3. Open the site (on port 80, or wherever `HTTP_LISTEN` in `.env` says), which takes you to its Settings page the
-   first time.
+3. Open the site (on port 80, or wherever `HTTP_LISTEN` in `.env` says), sign in with the admin password, and it takes
+   you to its Settings page the first time.
 
 The database is PostgreSQL 19, in the `database` service, with its data in the `gitlab-tools-postgres` volume. The
 site runs its database migrations each time its container starts.
@@ -73,9 +76,11 @@ The Pipelines and Registry images pages read from a cache of GitLab's projects, 
 the database, so they load straight away, rather than waiting for GitLab. Asking GitLab for every project's pipelines
 can take seconds to minutes on a large instance, as it can only list them one project at a time.
 
-Two background workers keep the cache up to date, each taking tasks from its own queue
+Background workers keep the cache up to date, each taking tasks from its own queue
 ([pgsql-task-queue](https://github.com/programster/package-pgsql-task-queue)), so a slow registry sync never holds up
-the pipelines. The container runs them (`app/scripts/worker.php`), and starts them again if they stop.
+the pipelines: one for the projects and pipelines, and one for the registry images. A third asks GitLab for the
+project exports selected on the Projects page (see [Exporting projects](#exporting-projects)). The container runs them
+(`app/scripts/worker.php`), and starts them again if they stop.
 
 | What | Synced | How |
 | --- | --- | --- |
@@ -138,15 +143,71 @@ on a self-managed GitLab, an administrator has to run it (`gitlab-ctl registry-g
 uses GitLab's metadata database, whose online garbage collection does it automatically.
 
 ## Exporting projects
-A project's **Export** button, on its page, asks GitLab to export it, after asking you to confirm, and saying where
-it'll be uploaded. GitLab exports it in the background, and uploads it to `exports/{project ID}.tar.gz`. Each upload
-address is signed, so nobody else can upload files there. There's deliberately no way to export every project at once.
+GitLab can export a project as a `.tar.gz` file, which it then uploads to this site. There are two ways to ask for
+exports, and neither ever exports every project without you choosing them:
 
-GitLab has to be able to reach this site's address (on the Settings page) to upload the export. The Export button is
+- **One project:** its page's **Export** button asks GitLab straight away.
+- **Several projects:** tick them on the **Projects** page, then **Export selected**. Tick one box, then hold Shift
+  and tick another to select every project between them, or use the header's box to select every project shown (the
+  **Find** box narrows the list first). The exports worker asks GitLab for one every 10 seconds, to stay within its
+  rate limit of 6 project exports a minute, so you don't have to keep the page open. If GitLab refuses one for its
+  rate limit anyway, it's asked for again a minute later.
+
+Both ask you to confirm first. The **Exports** page lists the exports GitLab has uploaded, newest first, and those
+still waiting to be asked for, and checks for new ones every few seconds. Each export can be downloaded from there, and
+any number can be selected in the same ways, and deleted at once.
+
+Each upload is kept, under a name that says which project it's of and when it arrived (in UTC), e.g.
+`programster-gitlab-tools.12.2026-11-28T140509Z.tar.gz`, in the `exports` folder beside `docker-compose.yml`. Exports
+saved before they were dated (e.g. `12.tar.gz`) are listed too.
+
+Each upload address is signed, and stops working a day after the export was asked for, so nobody else can upload files
+here. **Each export is a complete copy of its project**, so only download them where you'd keep the project itself.
+
+GitLab has to be able to reach this site's address (on the Settings page) to upload the exports. The export buttons are
 disabled, saying why, while it's an address that only works on this computer, such as `http://localhost:8000`, as
 GitLab would fail to upload to it, and email an error. For an address on a local network, your GitLab administrator
 may need to allow requests to the local network:
 https://docs.gitlab.com/security/webhooks/#allow-requests-to-the-local-network-from-webhooks-and-integrations
+
+## CI/CD variables
+Each project's page has a **CI/CD variables** button, which opens a page listing the project's variables, to add,
+edit, clone and delete them, without GitLab's narrow side panel. Each opens in a large form with every setting GitLab
+has: the key, the environment scope, the type (a variable, or a file, which gets a much larger box for its contents),
+the visibility (visible, masked, or masked and hidden), whether it's protected, whether it expands references to other
+variables, and its description.
+
+- **Clone** copies a variable into a new one, e.g. to make the production version of a staging variable. The form opens
+  with the original's settings and value, to change the key, environment or anything else, and won't save while
+  another variable already has that key and environment (GitLab allows one of each).
+- **Changing a key** adds a variable with the new key (and the same value), then deletes the old one, as GitLab can't
+  rename a variable.
+- **Hidden variables:** GitLab never gives a hidden variable's value, so editing one keeps its value unless you type a
+  new one, and cloning one needs its value typed in again. Whether a variable is hidden can only be chosen when it's
+  created.
+
+Reading and changing variables needs the access token to have the `api` scope, and its user to be at least a
+Maintainer of the project.
+
+**Variables are usually secrets**, so anyone with the admin password can read and change them: only give it to people
+you'd trust with every variable. To limit what can leak, the list never includes values (a value is only fetched when
+its variable is opened, and cleared from the page when the form closes), the browser is told not to store any
+response, and values are never cached in the database or written to the logs, which only say which variable changed.
+
+## Signing in
+Every page and API endpoint needs signing in with the admin password, `ADMIN_PASSWORD` in `.env`, other than the
+sign-in page itself, and the signed addresses GitLab uploads exports to. The container won't start without it, or with
+one shorter than 16 characters, so make it long and random, e.g. from `openssl rand -base64 24`. Changing it (and
+restarting the container) doesn't sign out browsers that are already signed in, until their sessions end.
+
+- **Sessions:** a session ends after 12 hours without using the site, or 7 days after signing in, whichever is first,
+  or when you press **Sign out** in the sidebar. Its cookie can't be read by scripts, isn't sent with requests from
+  other sites, and is only sent over HTTPS when the site is reached over HTTPS (including through a reverse proxy that
+  sets `X-Forwarded-Proto`).
+- **Guessing:** after 5 wrong passwords from one address in 15 minutes, that address has to wait. Behind a reverse
+  proxy that doesn't pass on visitors' addresses, that applies to everyone at once. Every wrong password is logged,
+  with the address it came from, but never what was typed.
+- **Restarting** the container signs everyone out, as sessions are kept in the container.
 
 ## Logs
 The site logs to the `log` table with [pgsql-logger](https://github.com/programster/package-pgsql-logger), or to

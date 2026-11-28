@@ -1,7 +1,8 @@
 <?php
 
 /*
- * A table of projects, each linking to its page on this site.
+ * A table of projects, each linking to its page on this site, with a checkbox to select it (e.g. to export it), and
+ * the text it can be found by, for ProjectsPage.ts's filter.
  */
 
 use Programster\AbstractView\AbstractView;
@@ -25,14 +26,26 @@ final class ViewProjectsTablePartial extends AbstractView
     <table class="table table-hover">
         <thead>
             <tr>
+                <th scope="col" class="shrink">
+                    <input type="checkbox" id="projects-select-all" aria-label="Select every project shown">
+                </th>
                 <th scope="col">Project</th>
                 <th scope="col">Path</th>
                 <th scope="col" class="num">ID</th>
             </tr>
         </thead>
-        <tbody>
+        <tbody id="projects-rows">
             <?php foreach ($this->m_projects as $project) { ?>
-                <tr>
+                <?php $findText = "{$project->getNameWithNamespace()} {$project->getPathWithNamespace()}"; ?>
+                <tr data-find-text="<?= htmlspecialchars(strtolower($findText)); ?>">
+                    <td>
+                        <input
+                            type="checkbox"
+                            data-select-key="<?= $project->getId(); ?>"
+                            data-name="<?= htmlspecialchars($project->getNameWithNamespace()); ?>"
+                            aria-label="Select <?= htmlspecialchars($project->getNameWithNamespace()); ?>"
+                        >
+                    </td>
                     <td>
                         <a href="/projects/<?= $project->getId(); ?>">
                             <?= htmlspecialchars($project->getNameWithNamespace()); ?>
