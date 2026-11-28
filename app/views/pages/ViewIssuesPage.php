@@ -26,12 +26,9 @@ final class ViewIssuesPage extends AbstractView
 
     protected function renderContent() : void
     {
-        $introduction = "View your project issues. There's nothing I can do about your personal ones.";
 ?>
-<?= new ViewJumbotronPartial("Issues", $introduction); ?>
-<div class="container-fluid">
-    <?= new ViewIssuesTablePartial($this->m_issues, $this->m_projects); ?>
-</div>
+<?= new ViewPageHeaderPartial("Issues", "Every issue, across all of the projects."); ?>
+<?= new ViewIssuesTablePartial($this->m_issues, $this->m_projects); ?>
 <?php
     }
 }

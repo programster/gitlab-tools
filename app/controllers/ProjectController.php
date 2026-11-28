@@ -5,7 +5,6 @@
  */
 
 use Programster\CoreLibs\CsvLib;
-use Programster\GitlabSdk\Collections\ProjectCollection;
 use Programster\GitlabSdk\Enums\IssueStateFilter;
 use Programster\GitlabSdk\Exceptions\ExceptionGitlab;
 use Programster\GitlabSdk\Models\Project;
@@ -43,11 +42,6 @@ final class ProjectController extends AbstractSlimController
             return $controller->handleProjectsPage();
         };
 
-        $handleExportAll = function (ServerRequestInterface $request, ResponseInterface $response) : ResponseInterface {
-            $controller = new ProjectController($request, $response, []);
-            return $controller->handleExportAll();
-        };
-
         $handleProjectPage = function (
             ServerRequestInterface $request,
             ResponseInterface $response,
@@ -55,15 +49,6 @@ final class ProjectController extends AbstractSlimController
         ) : ResponseInterface {
             $controller = new ProjectController($request, $response, $args);
             return $controller->handleProjectPage($controller->getIntArg('projectId'));
-        };
-
-        $handleExport = function (
-            ServerRequestInterface $request,
-            ResponseInterface $response,
-            array $args
-        ) : ResponseInterface {
-            $controller = new ProjectController($request, $response, $args);
-            return $controller->handleExport($controller->getIntArg('projectId'));
         };
 
         $handleIssuesCsv = function (
@@ -77,13 +62,7 @@ final class ProjectController extends AbstractSlimController
 
         $app->get('/projects', $handleProjectsPage);
 
-        # Ask GitLab to export every project, and upload the exports here.
-        $app->get('/projects/export-all', $handleExportAll);
-
         $app->get('/projects/{projectId:[0-9]+}', $handleProjectPage);
-
-        # Ask GitLab to export one project, and upload the export here.
-        $app->get('/projects/{projectId:[0-9]+}/export', $handleExport);
 
         # Download a CSV of a project's open issues, e.g. to work with in a spreadsheet.
         $app->get('/projects/{projectId:[0-9]+}/issues/export', $handleIssuesCsv);
@@ -101,7 +80,21 @@ final class ProjectController extends AbstractSlimController
             return $controller->handleExportUpload($controller->getIntArg('projectId'));
         };
 
-        # GitLab uploading a project's export, which it was asked for by /projects/{projectId}/export.
+        $handleExport = function (
+            ServerRequestInterface $request,
+            ResponseInterface $response,
+            array $args
+        ) : ResponseInterface {
+            $controller = new ProjectController($request, $response, $args);
+            return $controller->handleExport($controller->getIntArg('projectId'));
+        };
+
+        # Ask GitLab to export a project, and upload the export here. Sent as JSON, with an empty object as the body,
+        # as it changes things, so a link (or anything else that follows links) can never set it off. There's
+        # deliberately no way to export every project at once.
+        $app->post('/api/projects/{projectId:[0-9]+}/export', $handleExport);
+
+        # GitLab uploading a project's export, which it was asked for by the endpoint above.
         $app->put('/api/webhooks/project-export/{projectId:[0-9]+}', $handleExportUpload);
     }
 
@@ -120,13 +113,6 @@ final class ProjectController extends AbstractSlimController
     /**
      * @throws ExceptionGitlab - if GitLab can't be asked for the projects.
      */
-    private function handleExportAll() : ResponseInterface
-    {
-        $projects = SiteSpecific::getGitlabClient()->fetchProjects();
-        return $this->requestExports("/projects/export-all", ...$projects);
-    }
-
-
     /**
      * @throws ExceptionGitlab - if GitLab can't be asked for the project, its issues or its progress logs.
      */
@@ -136,19 +122,37 @@ final class ProjectController extends AbstractSlimController
         $project = $gitlab->fetchProject($projectId);
         $openIssues = $gitlab->fetchProjectIssues($projectId, IssueStateFilter::OPENED);
         $progressLogs = ProgressLogTable::getInstance()->loadForProject($projectId);
-        $projectPage = new ViewProjectPage($project, $openIssues, $progressLogs);
+        $exportDestination = ExportWebhook::describeDestination(SiteSpecific::getSettings(), $projectId);
+        $projectPage = new ViewProjectPage($project, $openIssues, $progressLogs, $exportDestination);
         $page = new ViewTemplateHtmlShell($projectPage, $project->getName(), "/projects/{$projectId}");
         return SlimLib::createHtmlResponse($this->m_response, $page);
     }
 
 
     /**
-     * @throws ExceptionGitlab - if GitLab can't be asked for the project.
+     * Ask GitLab to export a project, and upload the export here once it's ready.
+     * @throws ExceptionForbiddenRequest - if the request isn't JSON from this site's own pages.
+     * @throws ExceptionInvalidRequest - if GitLab couldn't upload the export to this site's address (e.g. localhost).
+     * @throws ExceptionGitlab - if GitLab can't be asked for the project, or refuses to export it.
      */
     private function handleExport(int $projectId) : ResponseInterface
     {
-        $project = SiteSpecific::getGitlabClient()->fetchProject($projectId);
-        return $this->requestExports("/projects/{$projectId}/export", $project);
+        RequestGuard::assertSameOriginJson($this->m_request);
+        $settings = SiteSpecific::getSettings();
+        ExportWebhook::assertGitlabCanUpload($settings);
+        $gitlab = SiteSpecific::getGitlabClient();
+        $project = $gitlab->fetchProject($projectId);
+        $gitlab->requestProjectExport($projectId, ExportWebhook::createUploadUrl($settings, $projectId));
+
+        $message =
+            "GitLab is exporting {$project->getNameWithNamespace()}, and will upload it to "
+            . ExportWebhook::EXPORTS_DIRECTORY . "/{$projectId}.tar.gz here when it's ready.";
+
+        SiteSpecific::getLogger()->info("Requested an export of {$project->getPathWithNamespace()}", [
+            'project_id' => $projectId,
+        ]);
+
+        return SlimLib::createJsonResponse($this->m_response, ['message' => $message]);
     }
 
 
@@ -224,47 +228,6 @@ final class ProjectController extends AbstractSlimController
         ExportWebhook::saveExport($settings, $projectId, $signature, $this->m_request->getBody());
         SiteSpecific::getLogger()->info("Saved project {$projectId}'s export.", ['project_id' => $projectId]);
         return SlimLib::createJsonResponse($this->m_response, ['message' => "Export saved."]);
-    }
-
-
-    /**
-     * Ask GitLab to export projects, and show which it accepted and refused. One being refused (e.g. as GitLab rate
-     * limits exports) doesn't stop the others from being requested.
-     */
-    private function requestExports(string $currentPath, Project ...$projects) : ResponseInterface
-    {
-        $gitlab = SiteSpecific::getGitlabClient();
-        $settings = SiteSpecific::getSettings();
-        $requested = [];
-        $failures = [];
-
-        foreach ($projects as $project)
-        {
-            try
-            {
-                $uploadUrl = ExportWebhook::createUploadUrl($settings, $project->getId());
-                $gitlab->requestProjectExport($project->getId(), $uploadUrl);
-                $requested[] = $project;
-            }
-            catch (ExceptionGitlab $exception)
-            {
-                $failures[] = new ProjectExportFailure($project, $exception->getMessage());
-                $context = ['project_id' => $project->getId(), 'exception' => $exception];
-                $message = "GitLab refused to export {$project->getPathWithNamespace()}";
-                SiteSpecific::getLogger()->warning($message, $context);
-            }
-        }
-
-        $logContext = ['num_requested' => count($requested), 'num_refused' => count($failures)];
-        SiteSpecific::getLogger()->info("Requested project exports.", $logContext);
-
-        $exportsPage = new ViewExportsRequestedPage(
-            new ProjectCollection(...$requested),
-            new ProjectExportFailureCollection(...$failures)
-        );
-
-        $page = new ViewTemplateHtmlShell($exportsPage, "Exports requested", $currentPath);
-        return SlimLib::createHtmlResponse($this->m_response, $page);
     }
 
 

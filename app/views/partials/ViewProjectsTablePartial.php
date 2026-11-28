@@ -21,26 +21,30 @@ final class ViewProjectsTablePartial extends AbstractView
     protected function renderContent() : void
     {
 ?>
-<table class="table table-hover">
-    <thead>
-        <tr>
-            <th>ID</th>
-            <th>Name</th>
-        </tr>
-    </thead>
-    <tbody>
-        <?php foreach ($this->m_projects as $project) { ?>
+<div class="table-wrap">
+    <table class="table table-hover">
+        <thead>
             <tr>
-                <td><?= $project->getId(); ?></td>
-                <td>
-                    <a href="/projects/<?= $project->getId(); ?>">
-                        <?= htmlspecialchars($project->getNameWithNamespace()); ?>
-                    </a>
-                </td>
+                <th scope="col">Project</th>
+                <th scope="col">Path</th>
+                <th scope="col" class="num">ID</th>
             </tr>
-        <?php } ?>
-    </tbody>
-</table>
+        </thead>
+        <tbody>
+            <?php foreach ($this->m_projects as $project) { ?>
+                <tr>
+                    <td>
+                        <a href="/projects/<?= $project->getId(); ?>">
+                            <?= htmlspecialchars($project->getNameWithNamespace()); ?>
+                        </a>
+                    </td>
+                    <td class="mono muted"><?= htmlspecialchars($project->getPathWithNamespace()); ?></td>
+                    <td class="num muted"><?= $project->getId(); ?></td>
+                </tr>
+            <?php } ?>
+        </tbody>
+    </table>
+</div>
 <?php
     }
 }

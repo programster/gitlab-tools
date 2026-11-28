@@ -20,11 +20,10 @@ final class ViewProjectsPage extends AbstractView
 
     protected function renderContent() : void
     {
+        $description = "Every project the access token can see. Open one for its burndown chart and open issues.";
 ?>
-<?= new ViewJumbotronPartial("Projects", "View your projects."); ?>
-<div class="container-fluid">
-    <?= new ViewProjectsTablePartial($this->m_projects); ?>
-</div>
+<?= new ViewPageHeaderPartial("Projects", $description); ?>
+<?= new ViewProjectsTablePartial($this->m_projects); ?>
 <?php
     }
 }

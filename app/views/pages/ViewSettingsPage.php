@@ -44,17 +44,17 @@ final class ViewSettingsPage extends AbstractView
         $tokenPlaceholder = $this->m_isConfigured ? "Saved. Leave empty to keep it." : "e.g. glpat-...";
         $isFirstSetUp = $this->m_isConfigured ? "false" : "true";
 ?>
-<?= new ViewJumbotronPartial("Settings", $introduction); ?>
-<div class="container settings-page" id="settings" data-first-set-up="<?= $isFirstSetUp; ?>">
-    <div class="card mb-4">
-        <div class="card-body">
-            <h2 class="h5 card-title">1. Connect to GitLab</h2>
+<?= new ViewPageHeaderPartial("Settings", $introduction); ?>
+<div class="settings-page" id="settings" data-first-set-up="<?= $isFirstSetUp; ?>">
+    <section class="panel">
+        <div class="panel-body">
+            <h2 class="panel-title">1. Connect to GitLab</h2>
 
-            <div class="mb-3">
-                <label class="form-label" for="settings-gitlab-url">GitLab's address</label>
+            <div class="field">
+                <label class="label" for="settings-gitlab-url">GitLab's address</label>
                 <input
                     type="url"
-                    class="form-control"
+                    class="input"
                     id="settings-gitlab-url"
                     placeholder="https://gitlab.example.com"
                     value="<?= htmlspecialchars($this->m_gitlabUrl); ?>"
@@ -63,66 +63,73 @@ final class ViewSettingsPage extends AbstractView
                 >
             </div>
 
-            <div class="mb-3">
-                <label class="form-label" for="settings-access-token">Access token</label>
+            <div class="field">
+                <label class="label" for="settings-access-token">Access token</label>
                 <input
                     type="password"
-                    class="form-control"
+                    class="input"
                     id="settings-access-token"
                     placeholder="<?= htmlspecialchars($tokenPlaceholder); ?>"
                     autocomplete="off"
                 >
-                <div class="form-text">
+                <p class="hint">
                     Create a personal access token in GitLab, with the <code>api</code> scope (needed to delete
-                    registry images and request exports), and paste it here.
+                    registry images, act on pipelines and request exports), and paste it here.
                     <a href="#" id="settings-create-token-link" target="_blank" rel="noopener noreferrer" hidden>
                         Create one in your GitLab
                     </a>
                     GitLab makes tokens expire, by default within a year, so you'll need to replace it now and then.
                     For every project to be listed, it needs to be an administrator's token.
-                </div>
+                </p>
             </div>
 
-            <div class="form-check mb-3">
-                <input
-                    class="form-check-input"
-                    type="checkbox"
-                    id="settings-allow-plain-http"
-                    <?= $this->m_allowPlainHttp ? "checked" : ""; ?>
-                >
-                <label class="form-check-label" for="settings-allow-plain-http">
-                    Allow a plain <code>http://</code> address. Only for a GitLab on a trusted network, as anyone who
-                    can see the traffic could read the access token.
+            <div class="field">
+                <label class="check">
+                    <input
+                        type="checkbox"
+                        id="settings-allow-plain-http"
+                        <?= $this->m_allowPlainHttp ? "checked" : ""; ?>
+                    >
+                    <span>
+                        Allow a plain <code>http://</code> address. Only for a GitLab on a trusted network, as anyone
+                        who can see the traffic could read the access token.
+                    </span>
                 </label>
             </div>
 
-            <button type="button" class="btn btn-outline-primary" id="settings-test">Test connection</button>
-            <div class="mt-3" id="settings-test-result" role="status" hidden></div>
+            <div class="field">
+                <div><button type="button" class="btn" id="settings-test">Test connection</button></div>
+            </div>
+            <div id="settings-test-result" role="status" hidden></div>
         </div>
-    </div>
+    </section>
 
-    <div class="card mb-4">
-        <fieldset class="card-body" id="settings-site-step">
-            <h2 class="h5 card-title">2. This site's address</h2>
-            <div class="mb-3">
-                <label class="form-label" for="settings-public-url">The address GitLab can reach this site at</label>
+    <section class="panel">
+        <fieldset class="panel-body" id="settings-site-step">
+            <h2 class="panel-title">2. This site's address</h2>
+            <div class="field">
+                <label class="label" for="settings-public-url">The address GitLab can reach this site at</label>
                 <input
                     type="url"
-                    class="form-control"
+                    class="input"
                     id="settings-public-url"
                     placeholder="https://gitlab-tools.example.com"
                     value="<?= htmlspecialchars($this->m_publicUrl); ?>"
                     required
                 >
-                <div class="form-text">
+                <p class="hint">
                     GitLab uploads project exports here, so it must be able to reach it. For an address on a local
                     network, your GitLab administrator may need to allow requests to the local network.
+                </p>
+            </div>
+            <div class="field">
+                <div class="toolbar">
+                    <button type="button" class="btn btn-primary" id="settings-save">Save</button>
+                    <span class="hint" id="settings-save-hint">Saving tests the connection again first.</span>
                 </div>
             </div>
-            <button type="button" class="btn btn-primary" id="settings-save">Save</button>
-            <span class="form-text ms-2" id="settings-save-hint">Saving tests the connection again first.</span>
         </fieldset>
-    </div>
+    </section>
 
     <div class="alert" id="settings-status" role="alert" hidden></div>
 </div>

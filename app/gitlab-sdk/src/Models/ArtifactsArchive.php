@@ -35,13 +35,9 @@ final readonly class ArtifactsArchive
 
     /**
      * Create it from the artifacts_file object in GitLab's jobs API responses.
-     *
      * @param \stdClass $data - the artifacts_file object.
-     *
      * @param string $jobWebUrl - the address of the job's page in GitLab, which its download page is under.
-     *
      * @return ArtifactsArchive
-     *
      * @throws ExceptionUnexpectedResponse - if the object is missing a field, or one is of the wrong type.
      */
     public static function createFromApiObject(\stdClass $data, string $jobWebUrl) : self

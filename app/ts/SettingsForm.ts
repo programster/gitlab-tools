@@ -80,7 +80,7 @@ export class SettingsForm
     {
         this.m_testButton.disabled = true;
         this.m_status.hidden = true;
-        this.showMessage(this.m_testResult, "alert alert-secondary", "Testing the connection...", []);
+        this.showMessage(this.m_testResult, "alert alert-info", "Testing the connection...", []);
 
         try
         {
@@ -100,7 +100,7 @@ export class SettingsForm
     private async save() : Promise<void>
     {
         this.m_saveButton.disabled = true;
-        this.showMessage(this.m_status, "alert alert-secondary", "Testing the connection, and saving...", []);
+        this.showMessage(this.m_status, "alert alert-info", "Testing the connection, and saving...", []);
 
         try
         {
@@ -171,14 +171,12 @@ export class SettingsForm
     private showMessage(element : HTMLElement, className : string, message : string, details : Array<string>) : void
     {
         let paragraph = document.createElement("p");
-        paragraph.className = "mb-0";
         paragraph.textContent = message;
         element.replaceChildren(paragraph);
 
         if (details.length > 0)
         {
             let list = document.createElement("ul");
-            list.className = "mb-0 mt-2";
 
             for (let detail of details)
             {

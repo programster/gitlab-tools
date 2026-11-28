@@ -117,17 +117,26 @@ final class SettingsController extends AbstractSlimController
             $settings = SiteSettings::createWithNewWebhookSecret($connection, $publicUrl);
         }
 
-        SettingsTable::getInstance()->saveSettings($settings);
+        $isNewGitlab = SettingsTable::getInstance()->saveSettings($settings);
+
+        # The token may see different projects, so sync them straight away. For a new GitLab, the cache has been
+        # emptied, and the workers fill it again from scratch.
+        (new SyncRequester(SiteSpecific::getTaskQueue()))->requestSync(SyncKind::PROJECTS, SyncPriority::REQUESTED);
 
         # Never the token itself.
         $logContext = [
             'gitlab_url' => $connection->getGitlabUrl(),
             'gitlab_user' => $testResult['user']['username'],
             'public_url' => $settings->getPublicUrl(),
+            'cache_emptied' => $isNewGitlab,
         ];
 
         SiteSpecific::getLogger()->info("The settings were saved.", $logContext);
-        $testResult['message'] = "The settings have been saved.";
+
+        $testResult['message'] = $isNewGitlab
+            ? "The settings have been saved. The pages are being filled in from GitLab, which can take a minute."
+            : "The settings have been saved.";
+
         return SlimLib::createJsonResponse($this->m_response, $testResult);
     }
 

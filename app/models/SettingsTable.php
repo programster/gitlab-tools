@@ -24,20 +24,51 @@ final class SettingsTable extends AbstractUuidTable
 
 
     /**
-     * Save the settings, replacing any saved before. The table can only hold one row.
+     * Save the settings, replacing any saved before (the table can only hold one row). If they're for a different
+     * GitLab address than before, the cache of what came from the old one is emptied, in the same transaction, so the
+     * site never shows one GitLab's projects as another's.
+     *
+     * @param SiteSettings $settings - the settings to save.
+     *
+     * @return bool - whether the GitLab address changed (or there were no settings before), so the cache was emptied.
+     *
+     * @throws Throwable - if they couldn't be saved, in which case nothing changed.
      */
-    public function saveSettings(SiteSettings $settings) : void
+    public function saveSettings(SiteSettings $settings) : bool
     {
+        $db = $this->getDb();
         $row = SettingsRecord::createRow($settings);
+        $db->query('BEGIN');
 
         try
         {
-            $this->loadRecord()->update($row);
+            try
+            {
+                $record = $this->loadRecord();
+                $savedUrl = $record->createSiteSettings()->getGitlabConnection()->getGitlabUrl();
+                $isNewGitlab = ($savedUrl !== $settings->getGitlabConnection()->getGitlabUrl());
+                $record->update($row);
+            }
+            catch (ExceptionNotConfigured)
+            {
+                SettingsRecord::createFromArray($row)->save();
+                $isNewGitlab = true;
+            }
+
+            if ($isNewGitlab)
+            {
+                GitlabCache::create()->clearAll();
+            }
+
+            $db->query('COMMIT');
         }
-        catch (ExceptionNotConfigured)
+        catch (Throwable $exception)
         {
-            SettingsRecord::createFromArray($row)->save();
+            $db->query('ROLLBACK');
+            throw $exception;
         }
+
+        return $isNewGitlab;
     }
 
 

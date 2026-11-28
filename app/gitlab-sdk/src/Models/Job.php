@@ -23,6 +23,7 @@ final readonly class Job
     private ?ArtifactsArchive $m_artifactsArchive;
     private string $m_webUrl;
     private ?User $m_user;
+    private string $m_commitTitle;
     private Pipeline $m_pipeline;
 
 
@@ -54,6 +55,9 @@ final readonly class Job
      *
      * @param User|null $user - who started it, or null if GitLab doesn't say.
      *
+     * @param string $commitTitle - the title (first line) of the commit it runs for, or an empty string if GitLab
+     * doesn't say.
+     *
      * @param Pipeline $pipeline - the pipeline it belongs to, as it was when the job was fetched.
      */
     public function __construct(
@@ -68,6 +72,7 @@ final readonly class Job
         ?ArtifactsArchive $artifactsArchive,
         string $webUrl,
         ?User $user,
+        string $commitTitle,
         Pipeline $pipeline
     )
     {
@@ -82,6 +87,7 @@ final readonly class Job
         $this->m_artifactsArchive = $artifactsArchive;
         $this->m_webUrl = $webUrl;
         $this->m_user = $user;
+        $this->m_commitTitle = $commitTitle;
         $this->m_pipeline = $pipeline;
     }
 
@@ -93,6 +99,7 @@ final readonly class Job
     public static function createFromApiObject(\stdClass $data) : self
     {
         $userData = $data->user ?? null;
+        $commitData = $data->commit ?? null;
         $artifactsData = $data->artifacts_file ?? null;
         $webUrl = ApiObjectReader::readString($data, 'web_url');
 
@@ -122,6 +129,10 @@ final readonly class Job
             throw new ExceptionUnexpectedResponse("GitLab's user field should be an object or null.");
         }
 
+        # GitLab gives the commit's details in a job's, other than in some old versions.
+        $hasCommit = ($commitData instanceof \stdClass);
+        $commitTitle = $hasCommit ? ApiObjectReader::readStringOrEmpty($commitData, 'title') : "";
+
         return new self(
             ApiObjectReader::readInt($data, 'id'),
             ApiObjectReader::readString($data, 'name'),
@@ -134,6 +145,7 @@ final readonly class Job
             $artifactsArchive,
             $webUrl,
             $user,
+            $commitTitle,
             Pipeline::createFromApiObject(ApiObjectReader::readObject($data, 'pipeline'))
         );
     }
@@ -185,5 +197,6 @@ final readonly class Job
     public function getArtifactsArchive() : ?ArtifactsArchive { return $this->m_artifactsArchive; }
     public function getWebUrl() : string { return $this->m_webUrl; }
     public function getUser() : ?User { return $this->m_user; }
+    public function getCommitTitle() : string { return $this->m_commitTitle; }
     public function getPipeline() : Pipeline { return $this->m_pipeline; }
 }

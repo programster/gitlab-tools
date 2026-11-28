@@ -4,12 +4,13 @@ services:
             context: .
             dockerfile: ./docker/Dockerfile
         image: 'gitlab-tools'
-        container_name: app
+        container_name: gitlab-tools-app
         restart: always
         depends_on:
             - database
         ports:
-            - '80:80'
+            # The address and port to listen on, from HTTP_LISTEN in .env, e.g. 80, or 127.0.0.1:8000.
+            - '${HTTP_LISTEN:-80}:80'
         volumes:
             - ./exports:/exports # A volume for all the project exports to go if you export projects from Gitlab
             - ./app:/var/www/my-site
@@ -22,7 +23,7 @@ services:
 
     database:
         image: postgres:19
-        container_name: db
+        container_name: gitlab-tools-db
         restart: always
         volumes:
             # From PostgreSQL 18, the image keeps its data in a folder for its major version within this one, so a

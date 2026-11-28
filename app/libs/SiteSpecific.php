@@ -13,6 +13,7 @@ use Programster\Log\LogLevel;
 use Programster\Log\MinLevelLogger;
 use Programster\PgsqlLib\PgSqlConnection;
 use Programster\PgsqlLogger\PgSqlLogger;
+use Programster\PgsqlTaskQueue\TaskQueue;
 use Psr\Log\LoggerInterface;
 
 final class SiteSpecific
@@ -24,6 +25,7 @@ final class SiteSpecific
     private static ?SiteSettings $s_settings = null;
     private static ?GitlabClient $s_gitlabClient = null;
     private static ?LoggerInterface $s_logger = null;
+    private static ?TaskQueue $s_taskQueue = null;
 
 
     /**
@@ -71,6 +73,34 @@ final class SiteSpecific
 
         return self::$s_gitlabClient;
     }
+
+
+    /**
+     * Get the background task queue, on the request's database connection, e.g. to ask the workers for a sync, which
+     * is created the first time, and kept for the rest of the request. A worker uses createWorkerTaskQueue() instead.
+     */
+    public static function getTaskQueue() : TaskQueue
+    {
+        if (self::$s_taskQueue === null)
+        {
+            self::$s_taskQueue = new TaskQueue(self::getDb());
+        }
+
+        return self::$s_taskQueue;
+    }
+
+
+    /**
+     * Create the background task queue on a database connection of its own, as a worker needs, since it listens for
+     * notifications on it.
+     *
+     * @throws Programster\PgsqlLib\Exceptions\ExceptionConnectionError - if it can't connect, saying why.
+     */
+    public static function createWorkerTaskQueue() : TaskQueue
+    {
+        return new TaskQueue(self::createDbConnection());
+    }
+
 
     /**
      * Get the site's logger, which is created the first time, and kept for the rest of the request. It logs to the

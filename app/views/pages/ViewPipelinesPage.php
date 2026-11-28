@@ -1,9 +1,10 @@
 <?php
 
 /*
- * The page of every project's pipelines that are in progress, or finished recently, with their jobs, and buttons to
- * cancel, retry and start them, as GitLab's own pipeline pages have. PipelinesPage.ts polls the API for them, and keeps
- * the tables up to date, so the page never needs reloading.
+ * The page of every project's pipelines that are in progress, or finished recently, laid out as GitLab's own list of
+ * pipelines, with a circle for each stage (which lists its jobs when clicked), and buttons to cancel, retry and start
+ * them. PipelinesPage.ts polls the API for them, and keeps the lists up to date in place, so the page never needs
+ * reloading.
  *
  * The #pipelines element's data-time-zone attribute tells the script which time zone to show the times in, so
  * TimeDisplay::TIME_ZONE stays the only place that says which.
@@ -27,42 +28,28 @@ final class ViewPipelinesPage extends AbstractView
 
     protected function renderContent() : void
     {
-        $introduction =
-            "The pipelines in progress across all of your projects, and those that finished recently.\nIt keeps "
-            . "itself up to date, so there's no need to reload the page.";
+        $description = "The pipelines in progress across all of your projects, and those that finished recently.";
+        $controls = new ViewPipelinesControlsPartial($this->m_selectedWindow);
 ?>
-<?= new ViewJumbotronPartial("Pipelines", $introduction); ?>
-<div class="container-fluid" id="pipelines" data-time-zone="<?= htmlspecialchars(TimeDisplay::TIME_ZONE); ?>">
-    <div class="row g-3 align-items-end mb-3">
-        <div class="col-sm-auto">
-            <label class="form-label" for="pipelines-window">Show finished pipelines from the last</label>
-            <select class="form-select" id="pipelines-window">
-                <?php foreach (RecentPipelinesWindow::cases() as $window) { ?>
-                    <option
-                        value="<?= $window->value; ?>"
-                        <?= ($window === $this->m_selectedWindow) ? "selected" : ""; ?>
-                    ><?= htmlspecialchars($window->getLabel()); ?></option>
-                <?php } ?>
-            </select>
-        </div>
-        <div class="col-sm">
-            <p class="small text-body-secondary mb-2" id="pipelines-status" aria-live="polite">
-                Checking the projects...
-            </p>
-        </div>
-    </div>
-
+<?= new ViewPageHeaderPartial("Pipelines", $description, $controls); ?>
+<div id="pipelines" data-time-zone="<?= htmlspecialchars(TimeDisplay::TIME_ZONE); ?>">
     <div class="alert alert-danger" id="pipelines-error" role="alert" hidden></div>
     <div class="alert" id="pipelines-action-result" role="status" hidden></div>
 
-    <h2 class="h4">In progress</h2>
-    <?= new ViewPipelinesTablePartial("pipelines-in-progress-rows"); ?>
-    <p class="text-body-secondary" id="pipelines-in-progress-empty" hidden>Nothing is in progress.</p>
+    <section class="section">
+        <h2 class="section-title">In progress <span class="count" id="pipelines-in-progress-count">&ndash;</span></h2>
+        <?= new ViewPipelineTablePartial("pipelines-in-progress"); ?>
+        <p class="empty" id="pipelines-in-progress-empty" hidden>Nothing is in progress.</p>
+    </section>
 
-    <h2 class="h4 mt-4">Finished recently</h2>
-    <?= new ViewPipelinesTablePartial("pipelines-finished-rows"); ?>
-    <p class="text-body-secondary" id="pipelines-finished-empty" hidden>Nothing has finished recently.</p>
-    <p class="small text-body-secondary" id="pipelines-finished-limit" hidden></p>
+    <section class="section">
+        <h2 class="section-title">
+            Finished recently <span class="count" id="pipelines-finished-count">&ndash;</span>
+        </h2>
+        <?= new ViewPipelineTablePartial("pipelines-finished"); ?>
+        <p class="empty" id="pipelines-finished-empty" hidden>Nothing has finished recently.</p>
+        <p class="hint" id="pipelines-finished-limit" hidden></p>
+    </section>
 </div>
 
 <script type="module" src="/js/PipelinesPage.js"></script>

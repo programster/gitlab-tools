@@ -43,6 +43,7 @@ new Programster\Autoloader\Autoloader([
     __DIR__ . '/exceptions',
     __DIR__ . '/libs',
     __DIR__ . '/models',
+    __DIR__ . '/sync',
     __DIR__ . '/views',
     __DIR__ . '/views/pages',
     __DIR__ . '/views/partials',

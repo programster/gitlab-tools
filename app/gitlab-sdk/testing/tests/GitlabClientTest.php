@@ -63,6 +63,7 @@ $createJobData = function (int $id, int $projectId, string $status, ?string $sta
         'started_at' => $startedAt,
         'web_url' => FakeGitlab::URL . "/group/project-{$projectId}/-/jobs/{$id}",
         'user' => ['id' => 5, 'username' => "sam", 'name' => "Sam Smith"],
+        'commit' => ['id' => "0123456789abcdef", 'short_id' => "01234567", 'title' => "Fixes the build"],
         'pipeline' => [
             'id' => 900 + $projectId,
             'iid' => 12,
@@ -351,10 +352,12 @@ $smoke->run("fetchProjectJobs asks for each status the way GitLab reads a list, 
     assert($jobs[0]->getStatus() === CiStatus::RUNNING);
     assert($jobs[0]->getStartedAt() === gmmktime(10, 0, 5, 11, 27, 2026));
     assert($jobs[0]->getUser()?->getUsername() === "sam");
+    assert($jobs[0]->getCommitTitle() === "Fixes the build");
     assert($jobs[0]->getPipeline()->getId() === 903);
     assert($jobs[0]->getPipeline()->getIid() === 12);
     assert($jobs[0]->getPipeline()->getStatus() === CiStatus::RUNNING);
     assert($jobs[0]->getPipeline()->getCreatedAt() === gmmktime(9, 59, 0, 11, 27, 2026));
+    assert($jobs[0]->getPipeline()->getUpdatedAt() === gmmktime(10, 0, 0, 11, 27, 2026));
     assert($jobs[1]->getStartedAt() === null);
     assert($jobs[1]->getUser() === null);
 });

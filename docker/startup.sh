@@ -50,6 +50,13 @@ chmod 755 /exports
 # Start the webserver now everything is in place.
 service apache2 start
 
+# Start a worker for each task queue, which keep the cache of GitLab's projects, pipelines and registry images up to
+# date. Each starts again if it stops.
+for QUEUE in $(runuser --user www-data -- /usr/bin/php /var/www/my-site/scripts/worker.php --list-queues)
+do
+    /bin/bash /root/run-worker.sh "$QUEUE" &
+done
+
 # Start the cron service in the foreground.
 # We don't run apache in the foreground, so that we can restart apache without the container exiting.
 cron -f

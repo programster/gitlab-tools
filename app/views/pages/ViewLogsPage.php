@@ -56,109 +56,99 @@ final class ViewLogsPage extends AbstractView
         $notifiableLevelsJson = json_encode(array_map($getValue, $notifiableLevels), JSON_THROW_ON_ERROR);
         $timeZone = TimeDisplay::TIME_ZONE;
 ?>
-<?= new ViewJumbotronPartial("Logs", "What the site has logged, such as errors, and images it deleted."); ?>
-<div class="container-fluid">
-    <form method="get" action="/logs" class="row g-3 align-items-end mb-3" id="log-filters-form">
-        <div class="col-sm-auto">
-            <span class="form-label d-block">Levels</span>
-            <div class="dropdown">
-                <button
-                    class="btn btn-outline-secondary dropdown-toggle"
-                    type="button"
-                    id="log-levels-button"
-                    data-bs-toggle="dropdown"
-                    data-bs-auto-close="outside"
-                    aria-expanded="false"
-                >All levels</button>
-                <div class="dropdown-menu p-2">
-                    <?php foreach (LogLevel::cases() as $level) { ?>
-                        <?php $isChecked = (count($filter->getLevels()) > 0 && $filter->isLevelSelected($level)); ?>
-                        <div class="form-check">
-                            <input
-                                class="form-check-input log-level-checkbox"
-                                type="checkbox"
-                                name="levels[]"
-                                value="<?= htmlspecialchars($level->value); ?>"
-                                id="log-level-<?= htmlspecialchars($level->value); ?>"
-                                <?= $isChecked ? "checked" : ""; ?>
-                            >
-                            <label class="form-check-label" for="log-level-<?= htmlspecialchars($level->value); ?>">
-                                <?= htmlspecialchars(ucfirst($level->value)); ?>
-                            </label>
-                        </div>
-                    <?php } ?>
-                    <div class="d-flex gap-2 mt-2">
-                        <button
-                            type="button"
-                            class="btn btn-sm btn-outline-secondary"
-                            id="log-levels-notifiable"
-                            data-levels="<?= htmlspecialchars($notifiableLevelsJson); ?>"
-                        >Warning or higher</button>
-                        <button type="button" class="btn btn-sm btn-outline-secondary" id="log-levels-all">
-                            All levels
-                        </button>
-                    </div>
+<?= new ViewPageHeaderPartial("Logs", "What the site has logged, such as errors, deletions and pipeline actions."); ?>
+<form method="get" action="/logs" class="toolbar" id="log-filters-form">
+    <div class="field">
+        <span class="label">Levels</span>
+        <details class="dropdown" id="log-levels-dropdown">
+            <summary class="btn" id="log-levels-button">All levels</summary>
+            <div class="dropdown-menu">
+                <?php foreach (LogLevel::cases() as $level) { ?>
+                    <?php $isChecked = (count($filter->getLevels()) > 0 && $filter->isLevelSelected($level)); ?>
+                    <label class="check">
+                        <input
+                            class="log-level-checkbox"
+                            type="checkbox"
+                            name="levels[]"
+                            value="<?= htmlspecialchars($level->value); ?>"
+                            <?= $isChecked ? "checked" : ""; ?>
+                        >
+                        <span><?= htmlspecialchars(ucfirst($level->value)); ?></span>
+                    </label>
+                <?php } ?>
+                <div class="dropdown-actions">
+                    <button
+                        type="button"
+                        class="btn btn-sm"
+                        id="log-levels-notifiable"
+                        data-levels="<?= htmlspecialchars($notifiableLevelsJson); ?>"
+                    >Warning or higher</button>
+                    <button type="button" class="btn btn-sm" id="log-levels-all">All levels</button>
                 </div>
             </div>
-        </div>
-        <div class="col-sm-auto">
-            <label class="form-label" for="log-filter-after">From (<?= htmlspecialchars($timeZone); ?>)</label>
-            <input
-                type="datetime-local"
-                class="form-control"
-                id="log-filter-after"
-                name="after"
-                value="<?= htmlspecialchars($after); ?>"
-            >
-        </div>
-        <div class="col-sm-auto">
-            <label class="form-label" for="log-filter-before">Until (<?= htmlspecialchars($timeZone); ?>)</label>
-            <input
-                type="datetime-local"
-                class="form-control"
-                id="log-filter-before"
-                name="before"
-                value="<?= htmlspecialchars($before); ?>"
-            >
-        </div>
-        <div class="col-sm">
-            <label class="form-label" for="log-filter-search">Message contains</label>
-            <input
-                type="search"
-                class="form-control"
-                id="log-filter-search"
-                name="search"
-                value="<?= htmlspecialchars($filter->getSearch()); ?>"
-            >
-        </div>
-        <div class="col-sm-auto">
-            <label class="form-label" for="log-filter-per-page">Per page</label>
-            <select class="form-select" id="log-filter-per-page" name="per_page">
-                <?php foreach (LogsPerPageEnum::cases() as $perPage) { ?>
-                    <?php $isSelected = ($perPage === $filter->getPerPage()); ?>
-                    <option value="<?= $perPage->value; ?>" <?= $isSelected ? "selected" : ""; ?>>
-                        <?= $perPage->value; ?>
-                    </option>
-                <?php } ?>
-            </select>
-        </div>
-        <div class="col-sm-auto">
+        </details>
+    </div>
+    <div class="field">
+        <label class="label" for="log-filter-after">From (<?= htmlspecialchars($timeZone); ?>)</label>
+        <input
+            type="datetime-local"
+            class="input"
+            id="log-filter-after"
+            name="after"
+            value="<?= htmlspecialchars($after); ?>"
+        >
+    </div>
+    <div class="field">
+        <label class="label" for="log-filter-before">Until (<?= htmlspecialchars($timeZone); ?>)</label>
+        <input
+            type="datetime-local"
+            class="input"
+            id="log-filter-before"
+            name="before"
+            value="<?= htmlspecialchars($before); ?>"
+        >
+    </div>
+    <div class="field field-grow">
+        <label class="label" for="log-filter-search">Message contains</label>
+        <input
+            type="search"
+            class="input"
+            id="log-filter-search"
+            name="search"
+            value="<?= htmlspecialchars($filter->getSearch()); ?>"
+        >
+    </div>
+    <div class="field">
+        <label class="label" for="log-filter-per-page">Per page</label>
+        <select class="input" id="log-filter-per-page" name="per_page">
+            <?php foreach (LogsPerPageEnum::cases() as $perPage) { ?>
+                <?php $isSelected = ($perPage === $filter->getPerPage()); ?>
+                <option value="<?= $perPage->value; ?>" <?= $isSelected ? "selected" : ""; ?>>
+                    <?= $perPage->value; ?>
+                </option>
+            <?php } ?>
+        </select>
+    </div>
+    <div class="field">
+        <div class="toolbar">
             <button type="submit" class="btn btn-primary">Filter</button>
-            <a class="btn btn-outline-secondary" href="/logs">Clear</a>
+            <a class="btn" href="/logs">Clear</a>
         </div>
-    </form>
+    </div>
+</form>
 
-    <?php if ($this->m_numLogs === 0) { ?>
-        <p class="text-body-secondary">No logs match the filter.</p>
-    <?php } else { ?>
-        <p class="text-body-secondary">
-            Showing <?= $firstShown; ?>&ndash;<?= $lastShown; ?> of <?= $this->m_numLogs; ?> logs, newest first.
-        </p>
-        <table class="table table-hover table-sm align-top">
+<?php if ($this->m_numLogs === 0) { ?>
+    <p class="empty">No logs match the filter.</p>
+<?php } else { ?>
+    <p class="muted small">
+        Showing <?= $firstShown; ?>&ndash;<?= $lastShown; ?> of <?= $this->m_numLogs; ?> logs, newest first.
+    </p>
+    <div class="table-wrap">
+        <table class="table table-hover table-top">
             <thead>
                 <tr>
-                    <th scope="col">Time</th>
-                    <th scope="col">Level</th>
+                    <th scope="col" class="shrink">Time</th>
+                    <th scope="col" class="shrink">Level</th>
                     <th scope="col">Message</th>
                 </tr>
             </thead>
@@ -168,9 +158,9 @@ final class ViewLogsPage extends AbstractView
                 <?php } ?>
             </tbody>
         </table>
-        <?= $this->renderPagination(); ?>
-    <?php } ?>
-</div>
+    </div>
+    <?= $this->renderPagination(); ?>
+<?php } ?>
 <script type="module" src="/js/LogsPage.js"></script>
 <?php
     }
@@ -190,9 +180,9 @@ final class ViewLogsPage extends AbstractView
 
         return
             "<tr>"
-            . "<td class=\"text-nowrap\">{$time}<br><small class=\"text-body-secondary\">{$ago}</small></td>"
+            . "<td class=\"nowrap\">{$time}<div class=\"muted small\">{$ago}</div></td>"
             . "<td>" . new ViewLogLevelBadgePartial($log->getLevel()) . "</td>"
-            . "<td class=\"log-message-preview\"><a href=\"" . htmlspecialchars($link) . "\">"
+            . "<td class=\"break-words\"><a href=\"" . htmlspecialchars($link) . "\">"
             . htmlspecialchars($preview) . "</a></td>"
             . "</tr>";
     }
@@ -220,7 +210,7 @@ final class ViewLogsPage extends AbstractView
                 {
                     if ($page > $previousPage + 1)
                     {
-                        $items[] = '<li class="page-item disabled"><span class="page-link">&hellip;</span></li>';
+                        $items[] = '<li><span class="is-disabled">&hellip;</span></li>';
                     }
 
                     $items[] = $this->renderPageLink((string) $page, $page, $page === $current, false);
@@ -238,18 +228,22 @@ final class ViewLogsPage extends AbstractView
 
     private function renderPageLink(string $text, int $page, bool $isCurrent, bool $isDisabled) : string
     {
-        $classes = "page-item" . ($isCurrent ? " active" : "") . ($isDisabled ? " disabled" : "");
+        $escapedText = htmlspecialchars($text);
 
-        if ($isDisabled || $isCurrent)
+        if ($isCurrent)
         {
-            $link = '<span class="page-link">' . htmlspecialchars($text) . '</span>';
+            $link = "<span class=\"is-current\" aria-current=\"page\">{$escapedText}</span>";
+        }
+        elseif ($isDisabled)
+        {
+            $link = "<span class=\"is-disabled\">{$escapedText}</span>";
         }
         else
         {
             $url = "/logs?" . http_build_query($this->m_filter->withPage($page)->toQueryParams());
-            $link = '<a class="page-link" href="' . htmlspecialchars($url) . '">' . htmlspecialchars($text) . '</a>';
+            $link = '<a href="' . htmlspecialchars($url) . "\">{$escapedText}</a>";
         }
 
-        return "<li class=\"{$classes}\">{$link}</li>";
+        return "<li>{$link}</li>";
     }
 }

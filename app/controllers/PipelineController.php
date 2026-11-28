@@ -5,16 +5,10 @@
  * recently, and the endpoints for its buttons, which cancel, retry and start jobs and pipelines.
  */
 
-use Programster\GitlabSdk\Collections\JobCollection;
-use Programster\GitlabSdk\Collections\ProjectCollection;
-use Programster\GitlabSdk\Enums\AccessLevel;
-use Programster\GitlabSdk\Enums\CiStatus;
+use Programster\GitlabSdk\Collections\PipelineCollection;
 use Programster\GitlabSdk\Exceptions\ExceptionGitlab;
-use Programster\GitlabSdk\Models\Job;
 use Programster\GitlabSdk\Models\JobReference;
-use Programster\GitlabSdk\Models\Pipeline;
 use Programster\GitlabSdk\Models\PipelineReference;
-use Programster\GitlabSdk\Models\Project;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Slim\App;
@@ -22,8 +16,7 @@ use Slim\Exception\HttpNotFoundException;
 
 final class PipelineController extends AbstractSlimController
 {
-    # The most finished pipelines to show, newest first. Each one shown costs a request to GitLab on every check, for
-    # its jobs.
+    # The most finished pipelines to show, newest first, so the page stays quick to draw.
     private const int MAX_FINISHED_PIPELINES = 25;
 
 
@@ -92,78 +85,29 @@ final class PipelineController extends AbstractSlimController
 
 
     /**
-     * List the pipelines in every project with CI/CD that are in progress (running, waiting to run, or waiting for
-     * someone to start a manual job), and those that finished recently, newest first, each with its jobs.
-     *
-     * GitLab can only list pipelines one project at a time, so this asks each project for its pipelines that changed
-     * recently, and for its active jobs, which finds the pipelines that have been running or waiting since before
-     * then without changing (asking for jobs, as a job request can ask for several statuses at once, whereas a
-     * pipeline request can only ask for one). Then it asks each pipeline to be shown for its jobs.
+     * List the pipelines in progress (running, or waiting to run), and the others that changed recently (finished,
+     * or waiting for someone to start a manual job), newest first, each with its jobs, from the cache, with how up to
+     * date it is. The workers keep the cache up to date, and while the page asks for it, they sync every few seconds.
      *
      * @throws ExceptionInvalidRequest - if the window isn't one of RecentPipelinesWindow's values.
-     * @throws ExceptionGitlab - if GitLab can't be asked for the projects, pipelines or jobs.
+     * @throws UnexpectedValueException - if a cached pipeline is not a JSON object, which it always is.
      */
     private function handleListPipelines() : ResponseInterface
     {
         $window = $this->readWindow();
-        $gitlab = SiteSpecific::getGitlabClient();
-        $checkedAt = time();
-        $projects = self::fetchProjectsWithPipelines();
-
-        $activeJobs = $gitlab->fetchJobsOfProjects(
-            $projects,
-            CiStatus::CREATED,
-            CiStatus::WAITING_FOR_RESOURCE,
-            CiStatus::PREPARING,
-            CiStatus::PENDING,
-            CiStatus::RUNNING
-        );
-
-        $recentPipelines = $gitlab->fetchPipelinesOfProjects($projects, $checkedAt - $window->value * 60);
-        $pipelinesById = [];
-
-        foreach ($activeJobs as $job)
-        {
-            $pipelinesById[$job->getPipeline()->getId()] = $job->getPipeline();
-        }
-
-        # The pipelines from the list are newer than those in the jobs' details, which were fetched first.
-        foreach ($recentPipelines as $pipeline)
-        {
-            $pipelinesById[$pipeline->getId()] = $pipeline;
-        }
-
-        $inProgress = [];
-        $finished = [];
-
-        foreach ($pipelinesById as $pipeline)
-        {
-            if ($pipeline->getStatus()->isFinished())
-            {
-                $finished[] = $pipeline;
-            }
-            else
-            {
-                $inProgress[] = $pipeline;
-            }
-        }
-
-        $compareNewestFirst = function (Pipeline $a, Pipeline $b) : int { return $b->getId() <=> $a->getId(); };
-        usort($inProgress, $compareNewestFirst);
-        usort($finished, $compareNewestFirst);
-        $finishedShown = array_slice($finished, 0, self::MAX_FINISHED_PIPELINES);
-
-        $getReference = function (Pipeline $pipeline) : PipelineReference { return $pipeline->getReference(); };
-        $references = array_map($getReference, [...$inProgress, ...$finishedShown]);
-        $jobs = $gitlab->fetchJobsOfPipelines(...$references);
+        $now = time();
+        $statuses = SyncStatusRepository::create();
+        $statuses->markViewed(SyncKind::PIPELINES, $now);
+        $pipelines = PipelineCache::create()->loadForPage($now - $window->getSeconds(), self::MAX_FINISHED_PIPELINES);
 
         $responseData = [
-            'checked_at' => $checkedAt,
-            'num_projects' => count($projects),
+            'checked_at' => $now,
+            'num_projects' => GitlabCache::create()->countPipelineProjects(),
             'finished_within_minutes' => $window->value,
-            'in_progress' => self::createPipelinesData($projects, $jobs, ...$inProgress),
-            'finished' => self::createPipelinesData($projects, $jobs, ...$finishedShown),
-            'num_finished_not_shown' => count($finished) - count($finishedShown),
+            'sync' => $statuses->load(SyncKind::PIPELINES)->toApiData(),
+            'in_progress' => $pipelines['in_progress'],
+            'finished' => $pipelines['finished'],
+            'num_finished_not_shown' => $pipelines['num_finished_not_shown'],
         ];
 
         return SlimLib::createJsonResponse($this->m_response, $responseData);
@@ -172,7 +116,6 @@ final class PipelineController extends AbstractSlimController
 
     /**
      * Cancel, retry or start a job.
-     *
      * @throws HttpNotFoundException - if the action isn't one of JobAction's.
      * @throws ExceptionForbiddenRequest - if the request isn't JSON from this site's own pages.
      * @throws ExceptionGitlab - if GitLab refuses, e.g. because the token's user isn't allowed to.
@@ -207,13 +150,13 @@ final class PipelineController extends AbstractSlimController
         ];
 
         SiteSpecific::getLogger()->info($message, $logContext);
+        self::refreshCachedPipeline($job->getPipeline()->getReference(), new PipelineCollection($job->getPipeline()));
         return SlimLib::createJsonResponse($this->m_response, ['message' => $message]);
     }
 
 
     /**
      * Cancel or retry a pipeline.
-     *
      * @throws HttpNotFoundException - if the action isn't one of PipelineAction's.
      * @throws ExceptionForbiddenRequest - if the request isn't JSON from this site's own pages.
      * @throws ExceptionGitlab - if GitLab refuses, e.g. because the token's user isn't allowed to.
@@ -243,36 +186,43 @@ final class PipelineController extends AbstractSlimController
         ];
 
         SiteSpecific::getLogger()->info($message, $logContext);
+        self::refreshCachedPipeline($reference, new PipelineCollection($pipeline));
         return SlimLib::createJsonResponse($this->m_response, ['message' => $message]);
     }
 
 
     /**
-     * Fetch the projects that can have pipelines: those with CI/CD turned on, which aren't archived. For an
-     * administrator's token, that's every project on the instance. Otherwise it's every project the token's user is
-     * at least a reporter in, as the jobs of other projects (e.g. public ones they aren't a member of) can be hidden
-     * from them, which would stop the whole list from loading.
+     * Fetch a pipeline's jobs again, after one of the buttons changed it, and save it to the cache, so the page shows
+     * what the button did straight away, rather than after the next sync. If GitLab can't be asked, the next sync
+     * shows it instead, as the button itself worked.
      *
-     * @throws ExceptionGitlab
+     * @param PipelineReference $reference - the pipeline.
+     *
+     * @param PipelineCollection $pipelines - the pipeline, as GitLab gave it in its answer to the button.
+     *
+     * @return void
      */
-    private static function fetchProjectsWithPipelines() : ProjectCollection
+    private static function refreshCachedPipeline(PipelineReference $reference, PipelineCollection $pipelines) : void
     {
-        $gitlab = SiteSpecific::getGitlabClient();
-
-        if ($gitlab->fetchCurrentUser()->isAdmin())
+        try
         {
-            $projects = $gitlab->fetchProjects();
+            $jobs = SiteSpecific::getGitlabClient()->fetchJobsOfPipelines($reference);
+            $references = new PipelineReferenceCollection($reference);
+            $cachedPipelines = CachedPipelineCollection::createUsingLatest($references, $pipelines, $jobs);
+            $gitlabUrl = SiteSpecific::getSettings()->getGitlabConnection()->getGitlabUrl();
+
+            $savePipeline = function () use ($cachedPipelines) : void {
+                PipelineCache::create()->save($cachedPipelines);
+            };
+
+            GitlabCache::create()->runForConnection($gitlabUrl, $savePipeline);
         }
-        else
+        catch (ExceptionGitlab $exception)
         {
-            $projects = $gitlab->fetchMemberProjects(AccessLevel::REPORTER);
+            $message = "Couldn't refresh the cached pipeline after a button changed it.";
+            $logContext = ['pipeline_id' => $reference->getPipelineId(), 'exception' => $exception];
+            SiteSpecific::getLogger()->notice($message, $logContext);
         }
-
-        $canHavePipelines = function (Project $project) : bool {
-            return ($project->hasCiCd() && !$project->isArchived());
-        };
-
-        return $projects->filter($canHavePipelines);
     }
 
 
@@ -309,129 +259,5 @@ final class PipelineController extends AbstractSlimController
     {
         $getValue = function (RecentPipelinesWindow $window) : int { return $window->value; };
         return array_map($getValue, RecentPipelinesWindow::cases());
-    }
-
-
-    /**
-     * @param ProjectCollection $projects - the projects the pipelines belong to.
-     * @param JobCollection $jobs - the pipelines' jobs, and maybe others.
-     * @param Pipeline ...$pipelines - the pipelines, in the order to list them.
-     * @return array<int, array<string, mixed>>
-     */
-    private static function createPipelinesData(
-        ProjectCollection $projects,
-        JobCollection $jobs,
-        Pipeline ...$pipelines
-    ) : array
-    {
-        $projectsById = [];
-        $jobsByPipelineId = [];
-        $pipelinesData = [];
-
-        foreach ($projects as $project)
-        {
-            $projectsById[$project->getId()] = $project;
-        }
-
-        foreach ($jobs as $job)
-        {
-            $jobsByPipelineId[$job->getPipeline()->getId()][] = $job;
-        }
-
-        foreach ($pipelines as $pipeline)
-        {
-            $project = $projectsById[$pipeline->getProjectId()] ?? null;
-
-            if ($project !== null)
-            {
-                $pipelineJobs = new JobCollection(...($jobsByPipelineId[$pipeline->getId()] ?? []));
-                $pipelinesData[] = self::createPipelineData($project, $pipeline, $pipelineJobs);
-            }
-        }
-
-        return $pipelinesData;
-    }
-
-
-    /**
-     * @param Project $project - the project the pipeline belongs to.
-     * @param Pipeline $pipeline - the pipeline.
-     * @param JobCollection $jobs - its jobs, of which there may be none (e.g. if it only triggers other pipelines).
-     * @return array<string, mixed>
-     */
-    private static function createPipelineData(Project $project, Pipeline $pipeline, JobCollection $jobs) : array
-    {
-        $jobsArray = $jobs->toArray();
-        $compareIds = function (Job $a, Job $b) : int { return $a->getId() <=> $b->getId(); };
-        usort($jobsArray, $compareIds);
-
-        $user = (count($jobsArray) > 0) ? $jobsArray[0]->getUser() : null;
-        $startTimes = [];
-        $finishTimes = [];
-        $jobsData = [];
-
-        foreach ($jobsArray as $job)
-        {
-            if ($job->getStartedAt() !== null)
-            {
-                $startTimes[] = $job->getStartedAt();
-            }
-
-            if ($job->getFinishedAt() !== null)
-            {
-                $finishTimes[] = $job->getFinishedAt();
-            }
-
-            $jobsData[] = self::createJobData($job);
-        }
-
-        $isFinished = $pipeline->getStatus()->isFinished();
-
-        return [
-            'id' => $pipeline->getId(),
-            'iid' => $pipeline->getIid(),
-            'project' => [
-                'id' => $project->getId(),
-                'name' => $project->getNameWithNamespace(),
-                'web_url' => $project->getWebUrl(),
-            ],
-            'ref' => $pipeline->getRef(),
-            'sha' => $pipeline->getSha(),
-            'status' => $pipeline->getStatus()->value,
-            'source' => $pipeline->getSource(),
-            'created_at' => $pipeline->getCreatedAt(),
-            'started_at' => (count($startTimes) > 0) ? min($startTimes) : null,
-            'finished_at' => ($isFinished && count($finishTimes) > 0) ? max($finishTimes) : null,
-            'web_url' => $pipeline->getWebUrl(),
-            'user' => ($user === null) ? null : ['username' => $user->getUsername(), 'name' => $user->getName()],
-            'can_cancel' => $pipeline->isCancelable(),
-            'can_retry' => $pipeline->isRetryable(),
-            'jobs' => $jobsData,
-        ];
-    }
-
-
-    /**
-     * @return array<string, mixed>
-     */
-    private static function createJobData(Job $job) : array
-    {
-        $artifactsArchive = $job->getArtifactsArchive();
-
-        return [
-            'id' => $job->getId(),
-            'name' => $job->getName(),
-            'stage' => $job->getStage(),
-            'status' => $job->getStatus()->value,
-            'allow_failure' => $job->allowsFailure(),
-            'started_at' => $job->getStartedAt(),
-            'finished_at' => $job->getFinishedAt(),
-            'web_url' => $job->getWebUrl(),
-            'artifacts_download_url' => $artifactsArchive?->getWebDownloadUrl(),
-            'artifacts_size' => $artifactsArchive?->getSize(),
-            'can_cancel' => $job->isCancelable(),
-            'can_retry' => $job->isRetryable(),
-            'can_play' => $job->isPlayable(),
-        ];
     }
 }

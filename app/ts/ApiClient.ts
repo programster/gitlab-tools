@@ -2,7 +2,24 @@ import { ApiError } from './ApiError.js';
 
 
 /**
- * A project that can have registry images, as the server gives it.
+ * How a sync of the cache from GitLab is getting on, as the server gives it: whether one is running (and how far
+ * through it is, if it says), when the last one finished (whether or not it worked), when the last one that worked
+ * finished, and what went wrong in the last one, if anything. Before the first sync has worked, last_succeeded_at is
+ * null, and the cache may be empty.
+ */
+export interface SyncStatusData
+{
+    is_running : boolean,
+    num_done : number | null,
+    num_total : number | null,
+    last_finished_at : number | null,
+    last_succeeded_at : number | null,
+    error : string | null
+}
+
+
+/**
+ * A project that has registry images, as the server gives it.
  */
 export interface RegistryProjectData
 {
@@ -47,6 +64,17 @@ export interface RegistryImageDeletionResult extends RegistryImageReference
 {
     deleted : boolean,
     message : string
+}
+
+
+/**
+ * Every cached registry image, the projects they're in, and how up to date the cache is.
+ */
+export interface RegistryImagesData
+{
+    projects : Array<RegistryProjectData>,
+    images : Array<RegistryImageData>,
+    sync : SyncStatusData
 }
 
 
@@ -132,6 +160,7 @@ export interface PipelineData
     project : { id : number, name : string, web_url : string },
     ref : string,
     sha : string,
+    commit_title : string,
     status : string,
     source : string,
     created_at : number,
@@ -154,6 +183,7 @@ export interface PipelinesData
     checked_at : number,
     num_projects : number,
     finished_within_minutes : number,
+    sync : SyncStatusData,
     in_progress : Array<PipelineData>,
     finished : Array<PipelineData>,
     num_finished_not_shown : number
@@ -166,15 +196,9 @@ interface ActionResultResponse
 }
 
 
-interface RegistryProjectsResponse
+interface SyncRequestResponse
 {
-    projects : Array<RegistryProjectData>
-}
-
-
-interface RegistryImagesResponse
-{
-    images : Array<RegistryImageData>
+    sync : SyncStatusData
 }
 
 
@@ -199,25 +223,21 @@ interface ErrorResponse
 export class ApiClient
 {
     /**
-     * Fetch the projects that can have registry images, by name.
+     * Fetch every cached registry image, with the projects they're in, and how up to date the cache is.
      */
-    public static async fetchRegistryProjects() : Promise<Array<RegistryProjectData>>
+    public static async fetchRegistryImages() : Promise<RegistryImagesData>
     {
-        let url = "/api/registry/projects";
-        let responseData = <RegistryProjectsResponse> await ApiClient.sendRequest("GET", url, null);
-        return responseData.projects;
+        return <RegistryImagesData> await ApiClient.sendRequest("GET", "/api/registry/images", null);
     }
 
 
     /**
-     * Fetch a project's registry images, with their details.
-     * @param projectId - the project's ID.
+     * Ask for the registry images to be synced from GitLab now, and get how the sync is getting on.
      */
-    public static async fetchRegistryImages(projectId : number) : Promise<Array<RegistryImageData>>
+    public static async requestRegistrySync() : Promise<SyncStatusData>
     {
-        let url = "/api/registry/projects/" + encodeURIComponent(String(projectId)) + "/images";
-        let responseData = <RegistryImagesResponse> await ApiClient.sendRequest("GET", url, null);
-        return responseData.images;
+        let responseData = <SyncRequestResponse> await ApiClient.sendRequest("POST", "/api/registry/sync", {});
+        return responseData.sync;
     }
 
 
@@ -274,6 +294,18 @@ export class ApiClient
         let url = "/api/projects/" + encodeURIComponent(String(projectId)) + "/pipelines/"
             + encodeURIComponent(String(pipelineId)) + "/" + action;
 
+        let responseData = <ActionResultResponse> await ApiClient.sendRequest("POST", url, {});
+        return responseData.message;
+    }
+
+
+    /**
+     * Ask GitLab to export a project.
+     * @param url - the project's export endpoint, e.g. "/api/projects/5/export".
+     * @returns - a message saying what GitLab is doing, and where the export will be saved.
+     */
+    public static async requestExport(url : string) : Promise<string>
+    {
         let responseData = <ActionResultResponse> await ApiClient.sendRequest("POST", url, {});
         return responseData.message;
     }

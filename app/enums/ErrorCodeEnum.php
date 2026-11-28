@@ -22,4 +22,5 @@ enum ErrorCodeEnum : int
     case MISSING_ACCESS_TOKEN = 12;
     case INVALID_LOG_FILTER = 13;
     case INVALID_PIPELINES_WINDOW = 14;
+    case UNREACHABLE_PUBLIC_URL = 15;
 }

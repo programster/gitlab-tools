@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "07972f070b9b9a3fd12823321ffc35d6",
+    "content-hash": "1cd9f089be0b3c73c2529feb1a05ce45",
     "packages": [
         {
             "name": "fig/http-message-util",
@@ -986,6 +986,67 @@
             "time": "2026-11-26T14:27:48+00:00"
         },
         {
+            "name": "programster/pgsql-task-queue",
+            "version": "1.0.0-alpha7",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/programster/package-pgsql-task-queue.git",
+                "reference": "06888e229f8ebe04c1efea7ade9597ba7be11723"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/programster/package-pgsql-task-queue/zipball/06888e229f8ebe04c1efea7ade9597ba7be11723",
+                "reference": "06888e229f8ebe04c1efea7ade9597ba7be11723",
+                "shasum": ""
+            },
+            "require": {
+                "ext-pgsql": "*",
+                "php": "^8.2",
+                "programster/collections": "^4.0",
+                "programster/pgsql-lib": "^3.2",
+                "psr/clock": "^1.0"
+            },
+            "require-dev": {
+                "phpstan/phpstan": "^2.1"
+            },
+            "suggest": {
+                "ext-pcntl": "Lets a worker stop cleanly on SIGTERM and SIGINT, once it has finished the task it's on."
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Programster\\PgsqlTaskQueue\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Stuart Page",
+                    "email": "sdpagent@gmail.com",
+                    "homepage": "https://blog.programster.org",
+                    "role": "Developer"
+                }
+            ],
+            "description": "A simple PostgreSQL task queue for PHP: tasks that can depend on each other, taken and run by any number of workers.",
+            "homepage": "https://github.com/programster/package-pgsql-task-queue",
+            "keywords": [
+                "job queue",
+                "pgsql",
+                "postgresql",
+                "queue",
+                "task queue",
+                "worker"
+            ],
+            "support": {
+                "issues": "https://github.com/programster/package-pgsql-task-queue/issues",
+                "source": "https://github.com/programster/package-pgsql-task-queue/tree/1.0.0-alpha7"
+            },
+            "time": "2026-11-26T19:26:23+00:00"
+        },
+        {
             "name": "psr/clock",
             "version": "1.0.0",
             "source": {
@@ -1883,7 +1944,8 @@
     "minimum-stability": "alpha",
     "stability-flags": {
         "programster/pgsql-logger": 15,
-        "programster/pgsql-objects": 15
+        "programster/pgsql-objects": 15,
+        "programster/pgsql-task-queue": 15
     },
     "prefer-stable": true,
     "prefer-lowest": false,

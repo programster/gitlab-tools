@@ -13,6 +13,46 @@ final class ExportWebhook
 
 
     /**
+     * Describe where a project's export would be uploaded to, and whether GitLab could reach it, for the project's
+     * page.
+     */
+    public static function describeDestination(SiteSettings $settings, int $projectId) : ExportDestination
+    {
+        $fileName = self::EXPORTS_DIRECTORY . "/{$projectId}.tar.gz";
+        return new ExportDestination($settings->getPublicUrl(), $fileName, self::canGitlabUpload($settings));
+    }
+
+
+    /**
+     * Check that GitLab could upload an export to this site's address, before asking it for one. An address such as
+     * http://localhost:8000 only works in this computer's browser: to GitLab, it's GitLab's own server, so every
+     * upload would fail, and GitLab would email an error for each.
+     *
+     * @throws ExceptionInvalidRequest - if the address is one GitLab can't reach.
+     */
+    public static function assertGitlabCanUpload(SiteSettings $settings) : void
+    {
+        if (!self::canGitlabUpload($settings))
+        {
+            $message = self::describeUnreachableSite($settings->getPublicUrl());
+            throw new ExceptionInvalidRequest($message, ErrorCodeEnum::UNREACHABLE_PUBLIC_URL);
+        }
+    }
+
+
+    /**
+     * Explain that GitLab can't upload exports to this site's address, and how to fix it.
+     * @param string $siteUrl - the site's address, e.g. "http://localhost:8000".
+     */
+    public static function describeUnreachableSite(string $siteUrl) : string
+    {
+        return
+            "GitLab can't upload exports to {$siteUrl}, as that address only works on this computer. Set this "
+            . "site's address on the Settings page to one your GitLab server can reach.";
+    }
+
+
+    /**
      * Create the address for GitLab to upload a project's export to.
      */
     public static function createUploadUrl(SiteSettings $settings, int $projectId) : string
@@ -88,6 +128,25 @@ final class ExportWebhook
             @unlink($temporaryPath);
             throw $exception;
         }
+    }
+
+
+    /**
+     * Whether GitLab's server could reach this site's address: not a loopback one (e.g. localhost or 127.0.0.1), or
+     * another reserved one (e.g. 0.0.0.0), which can only ever mean the server itself, or nothing.
+     */
+    private static function canGitlabUpload(SiteSettings $settings) : bool
+    {
+        $host = strtolower(trim((string) parse_url($settings->getPublicUrl(), PHP_URL_HOST), "[]"));
+        $isIpAddress = (filter_var($host, FILTER_VALIDATE_IP) !== false);
+        $isPublicOrPrivateIp = (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_RES_RANGE) !== false);
+
+        return (
+               $host !== ""
+            && $host !== "localhost"
+            && !str_ends_with($host, ".localhost")
+            && (!$isIpAddress || $isPublicOrPrivateIp)
+        );
     }
 
 

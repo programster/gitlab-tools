@@ -57,7 +57,7 @@ final class ViewBurndownChartPartial extends AbstractView
 ?>
 <figure class="burndown-chart" data-chart="<?= $encodedData; ?>">
     <svg class="burndown-chart-svg" role="img" aria-label="Burndown chart of the hours remaining"></svg>
-    <figcaption class="small text-body-secondary">
+    <figcaption class="burndown-chart-caption">
         Estimated hours remaining on the open issues. The dashed line is when they're predicted to reach zero, at the
         rate of the latest records.
     </figcaption>

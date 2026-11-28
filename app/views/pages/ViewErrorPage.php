@@ -30,15 +30,13 @@ final class ViewErrorPage extends AbstractView
     protected function renderContent() : void
     {
 ?>
-<?= new ViewJumbotronPartial($this->m_title, ""); ?>
-<div class="container">
-    <div class="alert alert-danger">
-        <p class="mb-0"><?= htmlspecialchars($this->m_message); ?></p>
-    </div>
-    <?php if ($this->m_isFixedInSettings) { ?>
-        <a class="btn btn-primary" href="/settings">Check the settings</a>
-    <?php } ?>
+<?= new ViewPageHeaderPartial($this->m_title, ""); ?>
+<div class="alert alert-danger">
+    <p><?= htmlspecialchars($this->m_message); ?></p>
 </div>
+<?php if ($this->m_isFixedInSettings) { ?>
+    <a class="btn btn-primary" href="/settings">Check the settings</a>
+<?php } ?>
 <?php
     }
 }

@@ -1,7 +1,7 @@
 <?php
 
 /*
- * A log's level, as a coloured badge, from grey for debug up to dark red for the most severe.
+ * A log's level, as a coloured badge, from grey for debug up to red, in capitals, for the most severe.
  */
 
 use Programster\AbstractView\AbstractView;
@@ -20,16 +20,19 @@ final class ViewLogLevelBadgePartial extends AbstractView
 
     protected function renderContent() : void
     {
-        $classes = match ($this->m_level) {
-            LogLevel::EMERGENCY, LogLevel::ALERT, LogLevel::CRITICAL => "text-bg-dark border border-danger",
-            LogLevel::ERROR => "text-bg-danger",
-            LogLevel::WARNING => "text-bg-warning",
-            LogLevel::NOTICE => "text-bg-info",
-            LogLevel::INFO => "text-bg-primary",
-            LogLevel::DEBUG => "text-bg-secondary",
+        $tone = match ($this->m_level) {
+            LogLevel::EMERGENCY, LogLevel::ALERT, LogLevel::CRITICAL, LogLevel::ERROR => "tone-danger",
+            LogLevel::WARNING => "tone-warning",
+            LogLevel::NOTICE => "tone-info",
+            LogLevel::INFO => "tone-accent",
+            LogLevel::DEBUG => "tone-neutral",
         };
+
+        # The most severe levels are shown in capitals, so they stand out from an error.
+        $isSevere = in_array($this->m_level, [LogLevel::EMERGENCY, LogLevel::ALERT, LogLevel::CRITICAL], true);
+        $label = $isSevere ? strtoupper($this->m_level->value) : $this->m_level->value;
 ?>
-<span class="badge <?= $classes; ?>"><?= htmlspecialchars($this->m_level->value); ?></span>
+<span class="badge <?= $tone; ?>"><?= htmlspecialchars($label); ?></span>
 <?php
     }
 }

@@ -1,18 +1,59 @@
-import { ApiClient, RegistryImageData, RegistryImageReference, RegistryProjectData } from './ApiClient.js';
+import {
+    ApiClient,
+    RegistryImageData,
+    RegistryImageReference,
+    RegistryImagesData,
+    RegistryProjectData,
+    SyncStatusData,
+} from './ApiClient.js';
 import { ApiError } from './ApiError.js';
+import { PageTimeFormat } from './PageTimeFormat.js';
+
+
+/**
+ * The columns the table can be sorted by, as their headings' data-sort-key attributes say.
+ */
+enum SortColumn
+{
+    PROJECT = "project",
+    REPOSITORY = "repository",
+    TAG = "tag",
+    BUILT = "built",
+    AGE = "age",
+    SIZE = "size",
+    DIGEST = "digest",
+}
+
+
+enum SortDirection
+{
+    ASCENDING = "ascending",
+    DESCENDING = "descending",
+}
 
 
 /**
  * The registry images page's table: loading every project's images, filtering them by project and age, selecting
  * them (one by one, or every one shown at once), and deleting the selected ones.
  *
+ * The images come from the server's cache, which a worker syncs from GitLab every so often, so they show straight
+ * away. The panel above the table says when they were synced, and has a button to sync them now. While a sync is
+ * running, the page checks every few seconds, showing its progress and each project's images as they arrive.
+ *
+ * Clicking a column's heading sorts the table by it (A to Z, or smallest first), clicking it again reverses that, and
+ * clicking it a third time goes back to the usual order (oldest first). Images without a value in that column (e.g.
+ * a size GitLab doesn't know) always go last.
+ *
  * Only images that are shown can be selected: changing the filters unselects any that it hides, so a delete never
  * includes an image that isn't on screen.
  */
 export class RegistryImageManager
 {
-    // How many projects' images to load at once.
-    private static readonly LOAD_CONCURRENCY = 4;
+    // How long to wait between checks while a sync is running.
+    private static readonly SYNC_POLL_INTERVAL_MILLISECONDS = 3000;
+
+    // How long to wait for a sync that was asked for to start, before giving up on it (e.g. if no worker is running).
+    private static readonly SYNC_START_TIMEOUT_MILLISECONDS = 60000;
 
     // How many images to delete per request, so the progress can be shown. The server takes at most 100.
     private static readonly DELETE_BATCH_SIZE = 20;
@@ -22,10 +63,16 @@ export class RegistryImageManager
     private readonly m_errorAlert : HTMLElement;
     private readonly m_progress : HTMLElement;
     private readonly m_progressText : HTMLElement;
-    private readonly m_progressBar : HTMLElement;
-    private readonly m_reloadButton : HTMLButtonElement;
+    private readonly m_progressBar : HTMLProgressElement;
+    private readonly m_syncButton : HTMLButtonElement;
     private readonly m_projectFilter : HTMLSelectElement;
     private readonly m_minAgeFilter : HTMLInputElement;
+    private readonly m_maxAgeFilter : HTMLInputElement;
+    private readonly m_builtFromFilter : HTMLInputElement;
+    private readonly m_builtToFilter : HTMLInputElement;
+    private readonly m_clearFiltersButton : HTMLButtonElement;
+    private readonly m_sortButtons : Array<HTMLButtonElement>;
+    private readonly m_dateFormat : Intl.DateTimeFormat;
     private readonly m_summary : HTMLElement;
     private readonly m_deleteButton : HTMLButtonElement;
     private readonly m_selectAll : HTMLInputElement;
@@ -36,6 +83,7 @@ export class RegistryImageManager
     private readonly m_confirmWarning : HTMLElement;
     private readonly m_confirmCancel : HTMLButtonElement;
     private readonly m_confirmDelete : HTMLButtonElement;
+    private readonly m_timeFormat : Intl.DateTimeFormat;
 
     private m_projects : Map<number, RegistryProjectData> = new Map();
     private m_images : Array<RegistryImageData> = [];
@@ -43,11 +91,24 @@ export class RegistryImageManager
     private m_shownImages : Array<RegistryImageData> = [];
     private m_isDeleting : boolean = false;
     private m_pendingDeletion : Array<RegistryImageData> = [];
+    private m_pollTimerId : number | null = null;
+    private m_sortColumn : SortColumn | null = null;
+    private m_sortDirection : SortDirection = SortDirection.ASCENDING;
+
+    // While waiting for a sync that was asked for to start: when it was asked for, and what the sync status said
+    // then, so it's clear when it has run (even if it finished between two checks, as its finish time changes).
+    private m_syncRequestedAt : number | null = null;
+    private m_statusWhenRequested : SyncStatusData | null = null;
 
 
     /**
      * @param root - the element the page's markup is in, e.g. the document.
-     * @throws Error - if any of the elements the table needs is missing, naming it.
+     *
+     * @throws Error - if any of the elements the table needs is missing, naming it, or the #registry-images-progress
+     * element doesn't say which time zone to show the times in (in its data-time-zone attribute, which the server sets
+     * from TimeDisplay::TIME_ZONE).
+     *
+     * @throws RangeError - if that time zone isn't one the browser knows.
      */
     public constructor(root : Document)
     {
@@ -55,10 +116,15 @@ export class RegistryImageManager
         this.m_errorAlert = find(root, "registry-images-error", HTMLElement);
         this.m_progress = find(root, "registry-images-progress", HTMLElement);
         this.m_progressText = find(root, "registry-images-progress-text", HTMLElement);
-        this.m_progressBar = find(root, "registry-images-progress-bar", HTMLElement);
-        this.m_reloadButton = find(root, "registry-images-reload", HTMLButtonElement);
+        this.m_progressBar = find(root, "registry-images-progress-bar", HTMLProgressElement);
+        this.m_syncButton = find(root, "registry-images-sync", HTMLButtonElement);
         this.m_projectFilter = find(root, "registry-images-project-filter", HTMLSelectElement);
         this.m_minAgeFilter = find(root, "registry-images-min-age-filter", HTMLInputElement);
+        this.m_maxAgeFilter = find(root, "registry-images-max-age-filter", HTMLInputElement);
+        this.m_builtFromFilter = find(root, "registry-images-built-from-filter", HTMLInputElement);
+        this.m_builtToFilter = find(root, "registry-images-built-to-filter", HTMLInputElement);
+        this.m_clearFiltersButton = find(root, "registry-images-clear-filters", HTMLButtonElement);
+        this.m_sortButtons = Array.from(root.querySelectorAll<HTMLButtonElement>("button[data-sort-key]"));
         this.m_summary = find(root, "registry-images-summary", HTMLElement);
         this.m_deleteButton = find(root, "registry-images-delete", HTMLButtonElement);
         this.m_selectAll = find(root, "registry-images-select-all", HTMLInputElement);
@@ -69,38 +135,41 @@ export class RegistryImageManager
         this.m_confirmWarning = find(root, "registry-images-confirm-warning", HTMLElement);
         this.m_confirmCancel = find(root, "registry-images-confirm-cancel", HTMLButtonElement);
         this.m_confirmDelete = find(root, "registry-images-confirm-delete", HTMLButtonElement);
+        this.m_timeFormat = PageTimeFormat.create(this.m_progress);
+        this.m_dateFormat = PageTimeFormat.createDateOnly(this.m_progress);
+
+        // Check every heading's column now, rather than when it's first clicked.
+        for (let button of this.m_sortButtons)
+        {
+            RegistryImageManager.readSortColumn(button);
+        }
         this.addEventListeners();
     }
 
 
     /**
-     * Load every project's images, filling the table in as each project's arrive.
+     * Load the cached images, and keep checking while a sync is running, so its images show as they arrive.
      */
     public async load() : Promise<void>
     {
-        this.m_reloadButton.hidden = true;
-        this.m_progress.hidden = false;
-        this.hideError();
-        this.setProgress("Loading the projects...", 0);
+        this.cancelNextPoll();
 
         try
         {
-            let projects = await ApiClient.fetchRegistryProjects();
-            this.m_projects = new Map();
+            let data = await ApiClient.fetchRegistryImages();
 
-            for (let project of projects)
+            // Leave the table as it is while a delete is going, which removes the deleted images itself.
+            if (!this.m_isDeleting)
             {
-                this.m_projects.set(project.id, project);
+                this.applyData(data);
             }
 
-            await this.loadImages(projects);
+            this.showSyncStatus(data.sync);
         }
         catch (error)
         {
-            this.showError("Couldn't load the projects: " + RegistryImageManager.describeError(error));
-            this.m_progress.hidden = false;
-            this.m_reloadButton.hidden = false;
-            this.setProgress("Couldn't load the images.", 0);
+            this.showError("Couldn't load the images: " + RegistryImageManager.describeError(error));
+            this.m_syncButton.disabled = false;
         }
     }
 
@@ -118,12 +187,7 @@ export class RegistryImageManager
             void self.deletePendingImages();
         };
 
-        const handleReloadClick = function () : void {
-            self.m_images = [];
-            self.m_selectedKeys.clear();
-            self.render();
-            void self.load();
-        };
+        const handleSyncClick = function () : void { void self.requestSync(); };
 
         const handleRowChange = function (event : Event) : void {
             let target = event.target;
@@ -137,98 +201,226 @@ export class RegistryImageManager
 
         this.m_projectFilter.addEventListener("change", handleFilterChange);
         this.m_minAgeFilter.addEventListener("input", handleFilterChange);
+        this.m_maxAgeFilter.addEventListener("input", handleFilterChange);
+        this.m_builtFromFilter.addEventListener("input", handleFilterChange);
+        this.m_builtToFilter.addEventListener("input", handleFilterChange);
+
+        const handleClearFiltersClick = function () : void {
+            for (let filter of [self.m_minAgeFilter, self.m_maxAgeFilter, self.m_builtFromFilter, self.m_builtToFilter])
+            {
+                filter.value = "";
+            }
+
+            self.m_projectFilter.value = "";
+            self.render();
+        };
+
+        const handleSortClick = function (event : Event) : void {
+            if (event.currentTarget instanceof HTMLButtonElement)
+            {
+                self.cycleSort(RegistryImageManager.readSortColumn(event.currentTarget));
+            }
+        };
+
+        this.m_clearFiltersButton.addEventListener("click", handleClearFiltersClick);
+
+        for (let button of this.m_sortButtons)
+        {
+            button.addEventListener("click", handleSortClick);
+        }
         this.m_selectAll.addEventListener("change", handleSelectAllChange);
         this.m_rows.addEventListener("change", handleRowChange);
         this.m_deleteButton.addEventListener("click", handleDeleteClick);
         this.m_confirmCancel.addEventListener("click", handleConfirmCancel);
         this.m_confirmDelete.addEventListener("click", handleConfirmDelete);
-        this.m_reloadButton.addEventListener("click", handleReloadClick);
+        this.m_syncButton.addEventListener("click", handleSyncClick);
     }
 
 
     /**
-     * Load the projects' images, several projects at once. A project whose images can't be loaded is reported, and
-     * doesn't stop the others.
+     * Show the images from the cache, keeping the ones that are selected selected, if they're still there.
      */
-    private async loadImages(projects : Array<RegistryProjectData>) : Promise<void>
+    private applyData(data : RegistryImagesData) : void
+    {
+        this.m_projects = new Map();
+
+        for (let project of data.projects)
+        {
+            this.m_projects.set(project.id, project);
+        }
+
+        this.m_images = data.images;
+        this.render();
+    }
+
+
+    /**
+     * Ask the server to sync the images from GitLab now, then follow its progress.
+     */
+    private async requestSync() : Promise<void>
+    {
+        this.m_syncButton.disabled = true;
+        this.hideError();
+
+        try
+        {
+            let sync = await ApiClient.requestRegistrySync();
+            this.m_syncRequestedAt = Date.now();
+            this.m_statusWhenRequested = sync;
+            this.showSyncStatus(sync);
+        }
+        catch (error)
+        {
+            this.showError("Couldn't ask for a sync: " + RegistryImageManager.describeError(error));
+            this.m_syncButton.disabled = false;
+        }
+    }
+
+
+    /**
+     * Say how up to date the images are, or how far through the sync that's running is, checking again soon if one is
+     * running (or was just asked for).
+     */
+    private showSyncStatus(sync : SyncStatusData) : void
+    {
+        let lastSynced = "They haven't been synced from GitLab yet.";
+        let before = this.m_statusWhenRequested;
+
+        if (sync.last_finished_at !== null && sync.error !== null)
+        {
+            lastSynced = "Last synced from GitLab at " + this.formatTime(sync.last_finished_at) + ", with problems.";
+        }
+        else if (sync.last_finished_at !== null)
+        {
+            lastSynced = "Synced from GitLab at " + this.formatTime(sync.last_finished_at) + ".";
+        }
+
+        let isAwaitingStart = (
+               !sync.is_running
+            && before !== null
+            && this.m_syncRequestedAt !== null
+            && Date.now() - this.m_syncRequestedAt < RegistryImageManager.SYNC_START_TIMEOUT_MILLISECONDS
+            && sync.last_finished_at === before.last_finished_at
+        );
+
+        if (sync.is_running || !isAwaitingStart)
+        {
+            this.m_syncRequestedAt = null;
+            this.m_statusWhenRequested = null;
+        }
+
+        if (isAwaitingStart)
+        {
+            this.setProgress("Waiting for the sync to start...", 0);
+            this.m_progressBar.hidden = false;
+            this.m_syncButton.disabled = true;
+            this.scheduleNextPoll();
+        }
+        else if (sync.is_running)
+        {
+            let numDone = sync.num_done ?? 0;
+            let numTotal = sync.num_total ?? 0;
+            let progressText = "Syncing from GitLab...";
+
+            if (numTotal > 0)
+            {
+                progressText = "Syncing from GitLab: " + numDone + " of " + numTotal + " projects done...";
+            }
+
+            this.setProgress(progressText, (numTotal > 0) ? numDone / numTotal : 0);
+            this.m_progressBar.hidden = false;
+            this.m_syncButton.disabled = true;
+            this.scheduleNextPoll();
+        }
+        else
+        {
+            this.setProgress(lastSynced + " They're synced every hour.", 1);
+            this.m_progressBar.hidden = true;
+            this.m_syncButton.disabled = false;
+        }
+
+        if (sync.error !== null && !sync.is_running)
+        {
+            this.showError("The last sync from GitLab failed, so these may be out of date: " + sync.error);
+        }
+    }
+
+
+    private scheduleNextPoll() : void
     {
         const self = this;
-        let nextIndex = 0;
-        let numLoaded = 0;
-        let failures : Array<string> = [];
+        const handleTimer = function () : void { void self.load(); };
+        this.cancelNextPoll();
+        this.m_pollTimerId = window.setTimeout(handleTimer, RegistryImageManager.SYNC_POLL_INTERVAL_MILLISECONDS);
+    }
 
-        const loadNextProjects = async function () : Promise<void> {
-            while (nextIndex < projects.length)
-            {
-                let project = projects[nextIndex];
-                nextIndex++;
 
-                try
-                {
-                    let images = await ApiClient.fetchRegistryImages(project.id);
-                    self.m_images.push(...images);
-                }
-                catch (error)
-                {
-                    failures.push(project.name + ": " + RegistryImageManager.describeError(error));
-                }
-
-                numLoaded++;
-                let progressText = "Loaded the images of " + numLoaded + " of " + projects.length + " projects...";
-                self.setProgress(progressText, numLoaded / Math.max(projects.length, 1));
-                self.render();
-            }
-        };
-
-        let workers : Array<Promise<void>> = [];
-
-        for (let workerIndex = 0; workerIndex < RegistryImageManager.LOAD_CONCURRENCY; workerIndex++)
+    private cancelNextPoll() : void
+    {
+        if (this.m_pollTimerId !== null)
         {
-            workers.push(loadNextProjects());
-        }
-
-        await Promise.all(workers);
-        this.m_progress.hidden = (failures.length === 0);
-        this.m_reloadButton.hidden = false;
-        this.setProgress("Loaded the images of " + projects.length + " projects.", 1);
-        this.render();
-
-        if (failures.length > 0)
-        {
-            let projectsText = RegistryImageManager.describeCount(failures.length, "project", "projects");
-            this.showError("Couldn't load the images of " + projectsText + ":", failures);
+            window.clearTimeout(this.m_pollTimerId);
+            this.m_pollTimerId = null;
         }
     }
 
 
     /**
-     * Show the images that match the filters, oldest first, unselecting any the filters now hide.
+     * Show a UTC Unix timestamp as a date and time, in the page's time zone, e.g. "27/11/2026, 10:47:38".
+     */
+    private formatTime(timestamp : number) : string
+    {
+        return this.m_timeFormat.format(new Date(timestamp * 1000));
+    }
+
+
+    /**
+     * Show the images that match the filters, in the chosen order, unselecting any the filters now hide.
      */
     private render() : void
     {
         this.updateProjectFilterOptions();
+        this.updateSortHeadings();
         const self = this;
         let selectedProjectId = this.m_projectFilter.value;
-        let minAgeDays = RegistryImageManager.readMinAgeDays(this.m_minAgeFilter.value);
+        let secondsPerDay = RegistryImageManager.SECONDS_PER_DAY;
+        let minAgeDays = RegistryImageManager.readDays(this.m_minAgeFilter.value);
+        let maxAgeDays = RegistryImageManager.readDays(this.m_maxAgeFilter.value);
+        let builtFrom = this.m_builtFromFilter.value;
+        let builtTo = this.m_builtToFilter.value;
+        let hasBuildFilter = (minAgeDays !== null || maxAgeDays !== null || builtFrom !== "" || builtTo !== "");
         let nowSeconds = Date.now() / 1000;
 
         const matchesFilters = function (image : RegistryImageData) : boolean {
             let matchesProject = (selectedProjectId === "" || String(image.project_id) === selectedProjectId);
-            let matchesAge = true;
 
-            // An image whose build time GitLab doesn't know never matches an age filter, as it might not be that old.
-            if (minAgeDays !== null)
+            // An image whose build time GitLab doesn't know never matches an age or date filter, as it might not be
+            // that old (or that new).
+            let matchesBuilt = !hasBuildFilter;
+
+            if (hasBuildFilter && image.created_at !== null)
             {
-                matchesAge = (
-                       image.created_at !== null
-                    && (nowSeconds - image.created_at) > (minAgeDays * RegistryImageManager.SECONDS_PER_DAY)
+                let ageSeconds = nowSeconds - image.created_at;
+
+                // In the page's time zone, as the date inputs give it, e.g. "2026-11-27", which compare as text.
+                let builtDate = self.m_dateFormat.format(new Date(image.created_at * 1000));
+
+                matchesBuilt = (
+                       (minAgeDays === null || ageSeconds > minAgeDays * secondsPerDay)
+                    && (maxAgeDays === null || ageSeconds < maxAgeDays * secondsPerDay)
+                    && (builtFrom === "" || builtDate >= builtFrom)
+                    && (builtTo === "" || builtDate <= builtTo)
                 );
             }
 
-            return matchesProject && matchesAge;
+            return matchesProject && matchesBuilt;
         };
 
-        this.m_shownImages = this.m_images.filter(matchesFilters).sort(RegistryImageManager.compareAge);
+        const compare = function (a : RegistryImageData, b : RegistryImageData) : number {
+            return self.compareImages(a, b);
+        };
+
+        this.m_shownImages = this.m_images.filter(matchesFilters).sort(compare);
         let shownKeys = new Set(this.m_shownImages.map(RegistryImageManager.createKey));
 
         for (let key of Array.from(this.m_selectedKeys))
@@ -255,7 +447,6 @@ export class RegistryImageManager
         let row = document.createElement("tr");
         let checkbox = document.createElement("input");
         checkbox.type = "checkbox";
-        checkbox.className = "form-check-input";
         checkbox.dataset.imageKey = key;
         checkbox.checked = this.m_selectedKeys.has(key);
         checkbox.disabled = this.m_isDeleting;
@@ -280,29 +471,28 @@ export class RegistryImageManager
 
         if (image.created_at !== null)
         {
-            builtText = new Date(image.created_at * 1000).toLocaleString("en-GB");
+            builtText = this.formatTime(image.created_at);
             let ageDays = Math.floor((nowSeconds - image.created_at) / RegistryImageManager.SECONDS_PER_DAY);
             ageText = (ageDays === 1) ? "1 day" : ageDays + " days";
         }
 
         let digestCell = RegistryImageManager.createCell(RegistryImageManager.shortenDigest(image.digest));
         digestCell.title = image.digest ?? "";
-        digestCell.className = "font-monospace small";
+        digestCell.className = "mono muted";
         let sizeCell = RegistryImageManager.createCell(RegistryImageManager.formatSize(image.total_size));
-        sizeCell.className = "text-end text-nowrap";
+        sizeCell.className = "num nowrap";
         let checkboxCell = document.createElement("td");
         checkboxCell.append(checkbox);
 
-        row.append(
-            checkboxCell,
-            projectCell,
-            RegistryImageManager.createCell(image.repository_path),
-            RegistryImageManager.createCell(image.tag_name),
-            RegistryImageManager.createCell(builtText),
-            RegistryImageManager.createCell(ageText),
-            sizeCell,
-            digestCell
-        );
+        let repositoryCell = RegistryImageManager.createCell(image.repository_path);
+        repositoryCell.className = "muted";
+        let tagCell = RegistryImageManager.createCell(image.tag_name);
+        tagCell.className = "mono";
+        let builtCell = RegistryImageManager.createCell(builtText);
+        builtCell.className = "nowrap";
+        let ageCell = RegistryImageManager.createCell(ageText);
+        ageCell.className = "num nowrap";
+        row.append(checkboxCell, projectCell, repositoryCell, tagCell, builtCell, ageCell, sizeCell, digestCell);
 
         return row;
     }
@@ -459,7 +649,7 @@ export class RegistryImageManager
         this.m_pendingDeletion = [];
         this.m_isDeleting = true;
         this.m_progress.hidden = false;
-        this.m_reloadButton.hidden = true;
+        this.m_syncButton.disabled = true;
         this.hideError();
         this.render();
         let deletedKeys = new Set<string>();
@@ -512,7 +702,7 @@ export class RegistryImageManager
         this.m_images = this.m_images.filter(wasNotDeleted);
         this.m_selectedKeys.clear();
         this.m_isDeleting = false;
-        this.m_reloadButton.hidden = false;
+        this.m_syncButton.disabled = (this.m_pollTimerId !== null);
         this.setProgress("Deleted " + deletedKeys.size + " of " + images.length + " images.", 1);
         this.render();
 
@@ -558,7 +748,7 @@ export class RegistryImageManager
     private setProgress(text : string, fraction : number) : void
     {
         this.m_progressText.textContent = text;
-        this.m_progressBar.style.width = Math.round(Math.min(Math.max(fraction, 0), 1) * 100) + "%";
+        this.m_progressBar.value = Math.min(Math.max(fraction, 0), 1);
     }
 
 
@@ -568,10 +758,8 @@ export class RegistryImageManager
     private showError(message : string, details : Array<string> = []) : void
     {
         let heading = document.createElement("p");
-        heading.className = "mb-1";
         heading.textContent = message;
         let list = document.createElement("ul");
-        list.className = "mb-0";
 
         for (let detail of details)
         {
@@ -620,9 +808,154 @@ export class RegistryImageManager
 
 
     /**
-     * Read the minimum age filter, in days, or null if it's empty or isn't a whole number of days of at least 0.
+     * Sort by a column, when its heading is clicked: A to Z the first time, Z to A the second, and back to the usual
+     * order the third. Clicking another column's heading sorts by that one instead, starting from A to Z.
      */
-    private static readMinAgeDays(value : string) : number | null
+    private cycleSort(column : SortColumn) : void
+    {
+        if (this.m_sortColumn !== column)
+        {
+            this.m_sortColumn = column;
+            this.m_sortDirection = SortDirection.ASCENDING;
+        }
+        else if (this.m_sortDirection === SortDirection.ASCENDING)
+        {
+            this.m_sortDirection = SortDirection.DESCENDING;
+        }
+        else
+        {
+            this.m_sortColumn = null;
+            this.m_sortDirection = SortDirection.ASCENDING;
+        }
+
+        this.render();
+    }
+
+
+    /**
+     * Say on each heading whether the table's sorted by its column, and which way, for the arrow and screen readers.
+     */
+    private updateSortHeadings() : void
+    {
+        for (let button of this.m_sortButtons)
+        {
+            let isSorted = (RegistryImageManager.readSortColumn(button) === this.m_sortColumn);
+            let isAscending = (this.m_sortDirection === SortDirection.ASCENDING);
+            let heading = button.closest("th");
+            button.classList.toggle("is-ascending", isSorted && isAscending);
+            button.classList.toggle("is-descending", isSorted && !isAscending);
+
+            if (heading !== null)
+            {
+                heading.setAttribute("aria-sort", isSorted ? (isAscending ? "ascending" : "descending") : "none");
+            }
+        }
+    }
+
+
+    /**
+     * Compare two images for the table's order: by the sorted column, if there is one, then oldest first, and then by
+     * their keys, so the order never changes between updates.
+     */
+    private compareImages(a : RegistryImageData, b : RegistryImageData) : number
+    {
+        let result = 0;
+
+        if (this.m_sortColumn !== null)
+        {
+            let direction = (this.m_sortDirection === SortDirection.ASCENDING) ? 1 : -1;
+            result = this.compareByColumn(a, b, this.m_sortColumn, direction);
+        }
+
+        if (result === 0)
+        {
+            result = RegistryImageManager.compareAge(a, b);
+        }
+
+        if (result === 0)
+        {
+            result = RegistryImageManager.createKey(a).localeCompare(RegistryImageManager.createKey(b));
+        }
+
+        return result;
+    }
+
+
+    /**
+     * Compare two images by a column's values, in a direction (1 for ascending, -1 for descending). Text compares
+     * naturally (so "1.10.0" comes after "1.9.0"), and an image without a value always goes last.
+     */
+    private compareByColumn(
+        a : RegistryImageData,
+        b : RegistryImageData,
+        column : SortColumn,
+        direction : number
+    ) : number
+    {
+        const self = this;
+
+        const projectName = function (image : RegistryImageData) : string | null {
+            return self.m_projects.get(image.project_id)?.name ?? null;
+        };
+
+        const negate = function (value : number | null) : number | null {
+            return (value === null) ? null : -value;
+        };
+
+        // Age sorts the youngest first, the opposite of when they were built.
+        let values : Record<SortColumn, [string | number | null, string | number | null]> = {
+            [SortColumn.PROJECT]: [projectName(a), projectName(b)],
+            [SortColumn.REPOSITORY]: [a.repository_path, b.repository_path],
+            [SortColumn.TAG]: [a.tag_name, b.tag_name],
+            [SortColumn.BUILT]: [a.created_at, b.created_at],
+            [SortColumn.AGE]: [negate(a.created_at), negate(b.created_at)],
+            [SortColumn.SIZE]: [a.total_size, b.total_size],
+            [SortColumn.DIGEST]: [a.digest, b.digest],
+        };
+
+        let [valueA, valueB] = values[column];
+        let result = 0;
+
+        if (valueA === null || valueB === null)
+        {
+            result = ((valueA === null) ? 1 : 0) - ((valueB === null) ? 1 : 0);
+        }
+        else if (typeof valueA === "number" && typeof valueB === "number")
+        {
+            result = (valueA - valueB) * direction;
+        }
+        else
+        {
+            let options : Intl.CollatorOptions = { numeric: true, sensitivity: "base" };
+            result = String(valueA).localeCompare(String(valueB), "en-GB", options) * direction;
+        }
+
+        return result;
+    }
+
+
+    /**
+     * Read the column a heading's button sorts by.
+     * @throws Error - if its data-sort-key isn't one of SortColumn's values.
+     */
+    private static readSortColumn(button : HTMLButtonElement) : SortColumn
+    {
+        let key = button.dataset.sortKey ?? "";
+        let columns : Array<string> = Object.values(SortColumn);
+
+        if (!columns.includes(key))
+        {
+            throw new Error("The registry images table can't be sorted by \"" + key + "\".");
+        }
+
+        return <SortColumn> key;
+    }
+
+
+    /**
+     * Read a number of days from a filter, or null if it's empty or isn't a whole number of days of at least 0.
+     */
+    private static readDays(value : string) : number | null
     {
         let days = (value.trim() === "") ? NaN : Number(value);
         return (Number.isInteger(days) && days >= 0) ? days : null;

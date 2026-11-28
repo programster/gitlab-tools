@@ -1,17 +1,13 @@
 <?php
 
 /*
- * The registry images page, and the API endpoints its script uses to list the images, project by project, and delete
- * the selected ones.
+ * The registry images page, and the API endpoints its script uses to list the images (from the cache, which a worker
+ * syncs from GitLab every so often, or when asked to), ask for a sync now, and delete the selected images.
  */
 
 use Programster\GitlabSdk\Collections\RegistryTagReferenceCollection;
-use Programster\GitlabSdk\Exceptions\ExceptionGitlab;
 use Programster\GitlabSdk\Exceptions\ExceptionGitlabRequestFailed;
 use Programster\GitlabSdk\Exceptions\ExceptionInvalidArgument;
-use Programster\GitlabSdk\Models\Project;
-use Programster\GitlabSdk\Models\RegistryRepository;
-use Programster\GitlabSdk\Models\RegistryTag;
 use Programster\GitlabSdk\Models\RegistryTagReference;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -40,21 +36,20 @@ final class RegistryController extends AbstractSlimController
 
     public static function registerApiRoutes(App $app) : void
     {
-        $handleListProjects = function (
+        $handleListImages = function (
             ServerRequestInterface $request,
             ResponseInterface $response
         ) : ResponseInterface {
             $controller = new RegistryController($request, $response, []);
-            return $controller->handleListProjects();
+            return $controller->handleListImages();
         };
 
-        $handleListImages = function (
+        $handleRequestSync = function (
             ServerRequestInterface $request,
-            ResponseInterface $response,
-            array $args
+            ResponseInterface $response
         ) : ResponseInterface {
-            $controller = new RegistryController($request, $response, $args);
-            return $controller->handleListImages($controller->getIntArg('projectId'));
+            $controller = new RegistryController($request, $response, []);
+            return $controller->handleRequestSync();
         };
 
         $handleDeleteImages = function (
@@ -65,11 +60,11 @@ final class RegistryController extends AbstractSlimController
             return $controller->handleDeleteImages();
         };
 
-        # The projects that can have registry images.
-        $app->get('/api/registry/projects', $handleListProjects);
+        # Every cached registry image, with its details, the projects they're in, and how up to date the cache is.
+        $app->get('/api/registry/images', $handleListImages);
 
-        # A project's registry images, with their details.
-        $app->get('/api/registry/projects/{projectId:[0-9]+}/images', $handleListImages);
+        # Ask for the images to be synced from GitLab now. Sent as JSON, with an empty object as the body.
+        $app->post('/api/registry/sync', $handleRequestSync);
 
         # Delete registry images (tags), sent as JSON: { "images": [{ "project_id", "repository_id", "tag_name" }] }.
         $app->post('/api/registry/images/delete', $handleDeleteImages);
@@ -84,51 +79,30 @@ final class RegistryController extends AbstractSlimController
 
 
     /**
-     * List the projects whose container registry isn't turned off, by name.
-     * @throws ExceptionGitlab - if GitLab can't be asked for the projects.
+     * List every cached image, with the projects they're in, and how the registry sync is getting on.
      */
-    private function handleListProjects() : ResponseInterface
+    private function handleListImages() : ResponseInterface
     {
-        $hasRegistry = function (Project $project) : bool { return $project->hasContainerRegistry(); };
-        $projects = SiteSpecific::getGitlabClient()->fetchProjects()->filter($hasRegistry)->toArray();
+        $responseData = [
+            ...RegistryImageCache::create()->loadForPage(),
+            'sync' => SyncStatusRepository::create()->load(SyncKind::REGISTRY)->toApiData(),
+        ];
 
-        $compareNames = function (Project $a, Project $b) : int {
-            return strnatcasecmp($a->getNameWithNamespace(), $b->getNameWithNamespace());
-        };
-
-        usort($projects, $compareNames);
-
-        $createProjectData = function (Project $project) : array {
-            return [
-                'id' => $project->getId(),
-                'name' => $project->getNameWithNamespace(),
-                'web_url' => $project->getWebUrl(),
-            ];
-        };
-
-        $projectsData = array_map($createProjectData, $projects);
-        return SlimLib::createJsonResponse($this->m_response, ['projects' => $projectsData]);
+        return SlimLib::createJsonResponse($this->m_response, $responseData);
     }
 
 
     /**
-     * List a project's images: every tag in each of its registry repositories, with its details.
-     * @throws ExceptionGitlab - if GitLab can't be asked for them.
+     * Ask the worker to sync the images from GitLab now, ahead of the next one that's due.
+     * @throws ExceptionForbiddenRequest - if the request isn't JSON from this site's own pages.
      */
-    private function handleListImages(int $projectId) : ResponseInterface
+    private function handleRequestSync() : ResponseInterface
     {
-        $gitlab = SiteSpecific::getGitlabClient();
-        $imagesData = [];
-
-        foreach ($gitlab->fetchRegistryRepositories($projectId) as $repository)
-        {
-            foreach ($gitlab->fetchRegistryTags($repository) as $tag)
-            {
-                $imagesData[] = self::createImageData($repository, $tag);
-            }
-        }
-
-        return SlimLib::createJsonResponse($this->m_response, ['images' => $imagesData]);
+        RequestGuard::assertSameOriginJson($this->m_request);
+        $requester = new SyncRequester(SiteSpecific::getTaskQueue());
+        $requester->requestSync(SyncKind::REGISTRY, SyncPriority::REQUESTED);
+        $responseData = ['sync' => SyncStatusRepository::create()->load(SyncKind::REGISTRY)->toApiData()];
+        return SlimLib::createJsonResponse($this->m_response, $responseData);
     }
 
 
@@ -143,6 +117,8 @@ final class RegistryController extends AbstractSlimController
     {
         RequestGuard::assertSameOriginJson($this->m_request);
         $gitlab = SiteSpecific::getGitlabClient();
+        $gitlabUrl = SiteSpecific::getSettings()->getGitlabConnection()->getGitlabUrl();
+        $imageCache = RegistryImageCache::create();
         $logger = SiteSpecific::getLogger();
         $results = [];
 
@@ -176,6 +152,8 @@ final class RegistryController extends AbstractSlimController
 
             if ($deleted)
             {
+                $removeFromCache = function () use ($imageCache, $tag) : void { $imageCache->delete($tag); };
+                GitlabCache::create()->runForConnection($gitlabUrl, $removeFromCache);
                 $logger->info("Deleted registry image tag {$tag->getTagName()}", $logContext);
             }
             else
@@ -252,23 +230,5 @@ final class RegistryController extends AbstractSlimController
         }
 
         return $reference;
-    }
-
-
-    /**
-     * @return array<string, int|string|null>
-     */
-    private static function createImageData(RegistryRepository $repository, RegistryTag $tag) : array
-    {
-        return [
-            'project_id' => $repository->getProjectId(),
-            'repository_id' => $repository->getId(),
-            'repository_path' => $repository->getPath(),
-            'tag_name' => $tag->getName(),
-            'location' => $tag->getLocation(),
-            'digest' => $tag->getDigest(),
-            'created_at' => $tag->getCreatedAt(),
-            'total_size' => $tag->getTotalSize(),
-        ];
     }
 }

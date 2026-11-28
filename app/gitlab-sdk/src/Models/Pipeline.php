@@ -20,6 +20,7 @@ final readonly class Pipeline
     private CiStatus $m_status;
     private string $m_source;
     private int $m_createdAt;
+    private int $m_updatedAt;
     private string $m_webUrl;
 
 
@@ -41,6 +42,8 @@ final readonly class Pipeline
      *
      * @param int $createdAt - when it was created, as a UTC Unix timestamp.
      *
+     * @param int $updatedAt - when it last changed (e.g. a job started or finished), as a UTC Unix timestamp.
+     *
      * @param string $webUrl - the address of its page in GitLab.
      */
     public function __construct(
@@ -52,6 +55,7 @@ final readonly class Pipeline
         CiStatus $status,
         string $source,
         int $createdAt,
+        int $updatedAt,
         string $webUrl
     )
     {
@@ -63,6 +67,7 @@ final readonly class Pipeline
         $this->m_status = $status;
         $this->m_source = $source;
         $this->m_createdAt = $createdAt;
+        $this->m_updatedAt = $updatedAt;
         $this->m_webUrl = $webUrl;
     }
 
@@ -82,6 +87,7 @@ final readonly class Pipeline
             ApiObjectReader::readCiStatus($data, 'status'),
             ApiObjectReader::readStringOrEmpty($data, 'source'),
             ApiObjectReader::readTimestamp($data, 'created_at'),
+            ApiObjectReader::readTimestamp($data, 'updated_at'),
             ApiObjectReader::readString($data, 'web_url')
         );
     }
@@ -120,5 +126,6 @@ final readonly class Pipeline
     public function getStatus() : CiStatus { return $this->m_status; }
     public function getSource() : string { return $this->m_source; }
     public function getCreatedAt() : int { return $this->m_createdAt; }
+    public function getUpdatedAt() : int { return $this->m_updatedAt; }
     public function getWebUrl() : string { return $this->m_webUrl; }
 }

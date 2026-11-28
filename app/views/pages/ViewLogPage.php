@@ -22,46 +22,54 @@ final class ViewLogPage extends AbstractView
         $createdAt = $this->m_log->getCreatedAt();
         $rawJson = json_encode($this->m_log->getContext(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 ?>
-<?= new ViewJumbotronPartial("Log", ""); ?>
-<div class="container">
-    <p><a href="/logs">&larr; All logs</a></p>
+<p class="small"><a href="/logs">&larr; All logs</a></p>
+<?= new ViewPageHeaderPartial("Log", ""); ?>
+<div class="stack">
+    <section class="panel">
+        <div class="panel-body">
+            <dl class="kv">
+                <dt>Level</dt>
+                <dd><?= new ViewLogLevelBadgePartial($this->m_log->getLevel()); ?></dd>
 
-    <dl class="row">
-        <dt class="col-sm-2">Level</dt>
-        <dd class="col-sm-10"><?= new ViewLogLevelBadgePartial($this->m_log->getLevel()); ?></dd>
+                <dt>Time</dt>
+                <dd>
+                    <?= htmlspecialchars(TimeDisplay::format($createdAt, true)); ?>
+                    <span class="muted">(<?= htmlspecialchars(TimeDisplay::describeAgo($createdAt)); ?>)</span>
+                </dd>
 
-        <dt class="col-sm-2">Time</dt>
-        <dd class="col-sm-10">
-            <?= htmlspecialchars(TimeDisplay::format($createdAt, true)); ?>
-            <span class="text-body-secondary">(<?= htmlspecialchars(TimeDisplay::describeAgo($createdAt)); ?>)</span>
-        </dd>
+                <dt>ID</dt>
+                <dd class="mono"><?= htmlspecialchars($this->m_log->getId()); ?></dd>
 
-        <dt class="col-sm-2">ID</dt>
-        <dd class="col-sm-10"><code><?= htmlspecialchars($this->m_log->getId()); ?></code></dd>
+                <dt>Message</dt>
+                <dd><pre class="code-block"><?= htmlspecialchars($this->m_log->getMessage()); ?></pre></dd>
+            </dl>
+        </div>
+    </section>
 
-        <dt class="col-sm-2">Message</dt>
-        <dd class="col-sm-10">
-            <pre class="log-message mb-0"><?= htmlspecialchars($this->m_log->getMessage()); ?></pre>
-        </dd>
-    </dl>
+    <section>
+        <h2 class="section-title">Context</h2>
+        <?php if (count($this->m_log->getContext()) === 0) { ?>
+            <p class="empty">None.</p>
+        <?php } else { ?>
+            <div class="table-wrap">
+                <table class="table table-top">
+                    <tbody>
+                        <?php foreach ($this->m_log->getContext() as $key => $value) { ?>
+                            <tr>
+                                <th scope="row" class="shrink nowrap"><?= htmlspecialchars((string) $key); ?></th>
+                                <td class="break-words"><?= self::renderContextValue($value); ?></td>
+                            </tr>
+                        <?php } ?>
+                    </tbody>
+                </table>
+            </div>
+        <?php } ?>
+    </section>
 
-    <h2 class="h5">Context</h2>
-    <?php if (count($this->m_log->getContext()) === 0) { ?>
-        <p class="text-body-secondary">None.</p>
-    <?php } else { ?>
-        <table class="table table-sm align-top">
-            <tbody>
-                <?php foreach ($this->m_log->getContext() as $key => $value) { ?>
-                    <tr>
-                        <th scope="row" class="text-nowrap"><?= htmlspecialchars((string) $key); ?></th>
-                        <td><?= self::renderContextValue($value); ?></td>
-                    </tr>
-                <?php } ?>
-            </tbody>
-        </table>
+    <?php if (count($this->m_log->getContext()) > 0) { ?>
         <details>
             <summary>Raw JSON</summary>
-            <pre class="log-message"><?= htmlspecialchars((string) $rawJson); ?></pre>
+            <pre class="code-block"><?= htmlspecialchars((string) $rawJson); ?></pre>
         </details>
     <?php } ?>
 </div>
@@ -78,11 +86,11 @@ final class ViewLogPage extends AbstractView
         if (is_array($value))
         {
             $json = (string) json_encode($value, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-            $html = '<pre class="log-message mb-0">' . htmlspecialchars($json) . '</pre>';
+            $html = '<pre class="code-block">' . htmlspecialchars($json) . '</pre>';
         }
         elseif (is_string($value) && str_contains($value, "\n"))
         {
-            $html = '<pre class="log-message mb-0">' . htmlspecialchars($value) . '</pre>';
+            $html = '<pre class="code-block">' . htmlspecialchars($value) . '</pre>';
         }
         else
         {

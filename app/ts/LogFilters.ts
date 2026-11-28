@@ -5,7 +5,9 @@
 export class LogFilters
 {
     private readonly m_form : HTMLFormElement;
-    private readonly m_levelsButton : HTMLButtonElement;
+    private readonly m_root : Document;
+    private readonly m_levelsDropdown : HTMLDetailsElement;
+    private readonly m_levelsButton : HTMLElement;
     private readonly m_notifiableButton : HTMLButtonElement;
     private readonly m_allLevelsButton : HTMLButtonElement;
     private readonly m_perPage : HTMLSelectElement;
@@ -20,7 +22,9 @@ export class LogFilters
     {
         const find = LogFilters.findElement;
         this.m_form = find(root, "log-filters-form", HTMLFormElement);
-        this.m_levelsButton = find(root, "log-levels-button", HTMLButtonElement);
+        this.m_root = root;
+        this.m_levelsDropdown = find(root, "log-levels-dropdown", HTMLDetailsElement);
+        this.m_levelsButton = find(root, "log-levels-button", HTMLElement);
         this.m_notifiableButton = find(root, "log-levels-notifiable", HTMLButtonElement);
         this.m_allLevelsButton = find(root, "log-levels-all", HTMLButtonElement);
         this.m_perPage = find(root, "log-filter-per-page", HTMLSelectElement);
@@ -46,6 +50,16 @@ export class LogFilters
         const self = this;
         const handleLevelChange = function () : void { self.updateLevelsButton(); };
         const handlePerPageChange = function () : void { self.m_form.requestSubmit(); };
+
+        // The levels dropdown closes when anything outside it is clicked, as other dropdowns do.
+        const handleDocumentClick = function (event : MouseEvent) : void {
+            let target = event.target;
+
+            if (self.m_levelsDropdown.open && target instanceof Node && !self.m_levelsDropdown.contains(target))
+            {
+                self.m_levelsDropdown.open = false;
+            }
+        };
 
         const chooseNotifiableLevels = function () : void {
             for (let checkbox of self.m_checkboxes)
@@ -73,6 +87,7 @@ export class LogFilters
         this.m_notifiableButton.addEventListener("click", chooseNotifiableLevels);
         this.m_allLevelsButton.addEventListener("click", chooseAllLevels);
         this.m_perPage.addEventListener("change", handlePerPageChange);
+        this.m_root.addEventListener("click", handleDocumentClick);
     }
 
 

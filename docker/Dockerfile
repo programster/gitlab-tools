@@ -56,7 +56,8 @@ RUN sed --in-place 's;^display_errors = .*;display_errors = Off;' /etc/php/8.5/a
     && sed --in-place 's;^display_startup_errors = .*;display_startup_errors = Off;' /etc/php/8.5/apache2/php.ini \
     && sed --in-place 's;^expose_php = .*;expose_php = Off;' /etc/php/8.5/apache2/php.ini
 
-# Exporting every project, or listing every registry image of a large project, can take a while.
+# Deleting a large batch of registry images can take a while. Anything longer runs in the workers, from the CLI, which
+# has no time limit.
 RUN sed --in-place 's;^max_execution_time = .*;max_execution_time = 600;' /etc/php/8.5/apache2/php.ini
 
 # Don't tell visitors which versions of Apache and Ubuntu are running.
@@ -66,6 +67,7 @@ RUN sed --in-place 's;^ServerTokens .*;ServerTokens Prod;' /etc/apache2/conf-ava
 
 # Add the startup script to the container, which runs when the container starts.
 COPY docker/startup.sh /root/startup.sh
+COPY docker/run-worker.sh /root/run-worker.sh
 COPY docker/create-env-file.php /root/create-env-file.php
 
 # Update our Apache sites available with the config we created.
